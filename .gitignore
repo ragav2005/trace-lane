@@ -9,3 +9,4 @@ mlruns/
 *.pth
 *.pt
 notes/
+external/
