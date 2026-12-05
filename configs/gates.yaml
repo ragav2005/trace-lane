@@ -1,0 +1,65 @@
+project:
+  name: "self-labelling-lanes"
+  version: "0.1.0-p0"
+  seed: 42
+  frozen_after_p1: false
+
+virtual_camera:
+  width: 960
+  height: 544
+  hfov_deg: 90.0
+  focal_px: 480.0
+  cx: 480.0
+  cy: 272.0
+
+deployment:
+  path: "B2"                        # AMD Ryzen 7 7500U CPU
+  runtime: "onnxruntime_cpu_int8"
+  input_width: 768
+  input_height: 448
+  fallback_width: 640
+  fallback_height: 352
+  target_p99_ms: 66.0               # 15 FPS target [est.]
+  max_quant_iou_drop: 1.0           # Max allowed IoU drop vs FP32 on 50 val frames
+  warmup_frames: 200
+  timed_frames: 2000
+  thermal_run_minutes: 10
+  max_thermal_p99_drift_pct: 20.0   # Report throttled number if exceeded [est.]
+
+p1_kill_switches:                   # [est.] starting values to tune in P1, then freeze
+  geometry:
+    min_dpvo_tracked_fraction: 0.90
+    max_vo_gps_scale_error: 0.10
+    max_cam_height_std_m: 0.10
+    min_cam_height_m: 1.10
+    max_cam_height_m: 1.80
+    max_horizon_error_px: 15.0
+  labels:
+    min_ego_on_road_out_of_100: 90
+    max_ego_on_obstacle_out_of_100: 3
+    min_oncoming_precision: 0.90
+    min_oncoming_right_side_fraction: 0.90
+  learnability:
+    min_cross_city_ego_iou: 0.50
+    max_sky_positive_fraction: 0.01
+    min_area_ratio: 0.50
+    max_area_ratio: 2.00
+
+quality_gates:                      # Offline pipeline filters [est.]
+  window_sec: 10.0
+  max_window_vo_gps_diff: 0.15
+  max_frame_cam_height_diff_m: 0.15
+  min_plane_inlier_ratio: 0.60
+  min_ego_speed_mps: 2.0
+  max_yaw_change_deg_3s: 20.0
+  min_flow_consistency: 0.80
+  min_track_duration_sec: 1.5
+  min_track_distance_m: 3.0
+  min_track_box_height_px: 24
+  max_clip_rejected_fraction: 0.40
+  min_usable_video_fraction: 0.60
+
+training_alarms:                    # Collapse detection during training [est.]
+  max_pred_to_label_area_ratio: 2.0
+  max_sky_positive_fraction: 0.01
+  min_stage2_val_iou_gain: 1.0

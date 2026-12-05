@@ -1,0 +1,11 @@
+numpy==1.26.4
+scipy==1.13.1
+opencv-python-headless==4.10.0.84
+pyyaml==6.0.2
+pandas==2.2.2
+pyarrow==17.0.0
+tqdm==4.66.5
+einops==0.8.0
+kornia==0.7.3
+timm==1.0.9
+huggingface-hub==0.25.1
