@@ -4,8 +4,8 @@
 - **Decision 1 (Channel 3 = Road Only):** Third channel predicts paved/compacted carriageway (`road`), seeded from the central half of the ego footprint at 4–15 m. Mud shoulders and drivable fallback are excluded (`ignore`) so two-wheeler shoulder riding does not pollute road boundaries.
 - **Decision 2 (Deployment Path B2 — AMD Ryzen 7 7500U CPU):** Deployed on Ubuntu laptop (`Ryzen 7 7500U`, 8 GB RAM) via ONNX Runtime CPU INT8 static quantization at `768×448` (target p99 ≤ 66 ms / 15 FPS). Bulk raw video (~70–95 GB) remains exclusively on GCP VM storage.
 
-## Day-1 Schema Inspection Checklist (To Fill in P1/P2)
-- [ ] **METEOR Intrinsics:** Does XML/annotation file include distortion coefficients, and is it per-car (MG Hector vs Maruti Ciaz) or per-clip?
-- [ ] **METEOR GPS Rate:** Sampling frequency and frame timestamp alignment.
-- [ ] **METEOR Box Annotations:** Annotated at full 30 fps or subsampled? Are cross-frame track IDs present?
-- [ ] **Bengaluru Dataset:** Check `Calibration` folder in HF repo; verify strict timestamp continuity (no dropped frames).
+## Day-1 Dataset Schema Findings
+- **Bengaluru Calibration, Telemetry & Continuity:** `dataset/android/calibration/pocoX3/calib.yaml` provides exact `1920×1080` intrinsics (`fx=1250.6, fy=1254.8, cx=978.4, cy=562.1`) and 5-parameter OpenCV distortion (`k1=0.0936, k2=-0.5403, p1=7.2525e-04, p2=0.0084, k3=0.7632`), plus ~20 Hz IMU/GPS (`*.csv`) and 3D poses (`*_traj.csv`). Driving sequence `1652937970859.mp4` runs at 29.98 fps (392.2 s, `dt_ms` std 0.92 ms) with continuous frames.
+- **METEOR Packaging & License:** Hosted on Hugging Face (`XijunWang/METEOR`) as 5 split zip chunks (`chunk_aa`–`chunk_ae`, ~88 GB total, 1,250 clips). Read via a multi-chunk seekable stream (`labelling/extract_meteor_split.py`) to avoid duplicating 88 GB on disk. Retain `CC BY-NC-SA 4.0` for derived labels/weights (stricter than HF card's `mit` tag).
+- **METEOR Video, XML & Track Schema:** Clips are `1920×1080` at an exact 30.00 fps (1,800 frames, 60.0 s, `dt_ms` std 0.00 ms). No camera intrinsics file is bundled in the archive, so GeoCalib (`simple_divisional`) estimates intrinsics/distortion per recording. Each clip has both per-frame XMLs (`Frame XML Annotations/`, including `EgoVehicle` hood bounding boxes and per-frame `<GPSData>`) and CVAT Video 1.1 `annotations.xml` (`Video XML Annotations/`), which directly provides cross-frame `<track id="...">` trajectories and `RuleBreak` (`WrongLane`) attributes.
+- **GPS Validity Gate Rule:** Clips with dashcam cold-boot timestamps (`REC_1970_01_01_*`) can have `latitude=0, longitude=0`. Apply the VO-vs-GPS scale check only when valid non-zero GPS fixes exist in the window.
