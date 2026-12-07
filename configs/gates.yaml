@@ -1,6 +1,6 @@
 project:
   name: "self-labelling-lanes"
-  version: "0.1.0-p0"
+  version: "0.1.0-p1"
   seed: 42
   frozen_after_p1: false
 
@@ -13,8 +13,10 @@ virtual_camera:
   cy: 272.0
 
 deployment:
-  path: "B2"                        # AMD Ryzen 7 7500U CPU
+  path: "B2"                        # AMD Ryzen Laptop CPU (Ubuntu, 8GB RAM)
   runtime: "onnxruntime_cpu_int8"
+  primary_model: "pidnet_s"
+  fallback_model: "twinlitenet_plus"
   input_width: 768
   input_height: 448
   fallback_width: 640
@@ -34,6 +36,8 @@ p1_kill_switches:                   # [est.] starting values to tune in P1, then
     min_cam_height_m: 1.10
     max_cam_height_m: 1.80
     max_horizon_error_px: 15.0
+    max_geocalib_focal_cv: 0.03     # Max 3% focal variation across 20 frames [est.]
+    max_eis_bonnet_jitter_px: 3.0   # Max static dashboard/bonnet shift if EIS off [est.]
   labels:
     min_ego_on_road_out_of_100: 90
     max_ego_on_obstacle_out_of_100: 3

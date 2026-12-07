@@ -46,6 +46,7 @@ def sample_frames_at_fps(video_path: str, target_fps: float, max_seconds: float 
 def run_dpvo(frames_bgr: list[np.ndarray], K_virtual: np.ndarray, weights_path: str):
     from dpvo.config import cfg
     from dpvo.dpvo import DPVO
+    from scipy.spatial.transform import Rotation
 
     if not os.path.exists(weights_path):
         os.makedirs(os.path.dirname(weights_path), exist_ok=True)
@@ -67,9 +68,6 @@ def run_dpvo(frames_bgr: list[np.ndarray], K_virtual: np.ndarray, weights_path: 
         slam(t, img_t, intrinsics)
 
     poses, tstamps = slam.terminate()
-    # Convert [tx, ty, tz, qx, qy, qz, qw] to 4x4 camera-to-world matrices normalized to frame 0
-    from scipy.spatial.transform import Rotation
-
     mats = []
     for p in poses:
         T = np.eye(4, dtype=np.float64)
@@ -82,8 +80,54 @@ def run_dpvo(frames_bgr: list[np.ndarray], K_virtual: np.ndarray, weights_path: 
     return mats, tstamps
 
 
+def estimate_pair_scale(
+    frame_a: np.ndarray,
+    frame_b: np.ndarray,
+    T_wc_a: np.ndarray,
+    T_wc_b: np.ndarray,
+    K: np.ndarray,
+    depth_map_a: np.ndarray,
+) -> float | None:
+    """Triangulate road features between frame a and b using unscaled VO pose, compare with metric depth."""
+    gray_a = cv2.cvtColor(frame_a, cv2.COLOR_BGR2GRAY)
+    gray_b = cv2.cvtColor(frame_b, cv2.COLOR_BGR2GRAY)
+    H, W = gray_a.shape
+
+    mask = np.zeros_like(gray_a)
+    mask[int(0.55 * H) : int(0.92 * H), int(0.20 * W) : int(0.80 * W)] = 255
+    pts_a = cv2.goodFeaturesToTrack(gray_a, maxCorners=200, qualityLevel=0.01, minDistance=12, mask=mask)
+    if pts_a is None or len(pts_a) < 15:
+        return None
+
+    pts_b, status, _ = cv2.calcOpticalFlowPyrLK(gray_a, gray_b, pts_a, None)
+    valid = status.squeeze(-1) == 1
+    if valid.sum() < 12:
+        return None
+    pts_a = pts_a[valid].reshape(-1, 2)
+    pts_b = pts_b[valid].reshape(-1, 2)
+
+    # Relative transform from camera a to camera b: T_ba = inv(T_wc_b) @ T_wc_a
+    T_ba = np.linalg.inv(T_wc_b) @ T_wc_a
+    if np.linalg.norm(T_ba[:3, 3]) < 1e-4:
+        return None
+
+    P_a = K @ np.hstack([np.eye(3), np.zeros((3, 1))])
+    P_b = K @ T_ba[:3, :4]
+    pts_4d = cv2.triangulatePoints(P_a, P_b, pts_a.T, pts_b.T)
+    z_vo = pts_4d[2] / np.maximum(pts_4d[3], 1e-8)
+
+    u_idx = np.clip(np.round(pts_a[:, 0]).astype(int), 0, W - 1)
+    v_idx = np.clip(np.round(pts_a[:, 1]).astype(int), 0, H - 1)
+    z_metric = depth_map_a[v_idx, u_idx]
+
+    good = (z_vo > 0.05) & (z_metric >= 3.0) & (z_metric <= 35.0)
+    if good.sum() < 8:
+        return None
+    return float(np.median(z_metric[good] / z_vo[good]))
+
+
 def fit_ground_plane_ransac(points_3d: np.ndarray, n_iters: int = 300, thresh: float = 0.06):
-    """Fit plane n.X + d = 0 with n pointing upward (ny < 0 in camera frame x-right, y-down, z-forward)."""
+    """Fit plane n.X + d = 0 with upward normal (ny < 0 in camera frame x-right, y-down, z-forward)."""
     rng = np.random.default_rng(42)
     N = len(points_3d)
     if N < 30:
@@ -98,7 +142,7 @@ def fit_ground_plane_ransac(points_3d: np.ndarray, n_iters: int = 300, thresh: f
         if norm < 1e-6:
             continue
         normal /= norm
-        if normal[1] > 0:  # enforce upward normal (-Y in OpenCV camera frame)
+        if normal[1] > 0:
             normal = -normal
         d = -np.dot(normal, p0)
         dists = np.abs(points_3d @ normal + d)
@@ -123,9 +167,10 @@ def fit_ground_plane_ransac(points_3d: np.ndarray, n_iters: int = 300, thresh: f
 def parse_meteor_gps_distance(fxml_zip: str, start_idx: int, end_idx: int) -> float | None:
     coords = []
     with zipfile.ZipFile(fxml_zip, "r") as zf:
+        names_set = set(zf.namelist())
         for idx in range(start_idx, end_idx + 1, 15):
             name = f"Annotations/frame_{idx:06d}.xml"
-            if name not in zf.namelist():
+            if name not in names_set:
                 continue
             root = ET.fromstring(zf.read(name))
             lat_el = root.find(".//GPSData/latitude")
@@ -195,16 +240,12 @@ def main() -> None:
 
     save_camera_contract(os.path.join(args.out_dir, f"{args.dataset}_camera.json"), cam_meta)
     virtual_frames = [cv2.remap(f, map_x, map_y, interpolation=cv2.INTER_LINEAR) for f in raw_frames]
-
-    # Save undistorted check image
     cv2.imwrite(os.path.join(args.out_dir, f"{args.dataset}_undistorted_sample.jpg"), virtual_frames[0])
 
-    # Run DPVO at 15 fps
     poses, tracked_ts = run_dpvo(virtual_frames, K_virtual, weights_path="external/weights/dpvo.pth")
     tracked_frac = len(poses) / max(1, len(virtual_frames))
     print(f"DPVO tracked {len(poses)}/{len(virtual_frames)} frames ({tracked_frac:.1%})")
 
-    # Run UniDepthV2 at ~2 fps (every 7th frame of 15 fps stream)
     from unidepth.models import UniDepthV2
     from unidepth.utils.camera import Pinhole
 
@@ -223,9 +264,9 @@ def main() -> None:
         img_t = torch.from_numpy(rgb).permute(2, 0, 1).float().cuda().unsqueeze(0) / 255.0
         with torch.no_grad():
             pred = depth_model.infer(img_t, cam_obj)
-        pts = pred["points"].squeeze(0).permute(1, 2, 0).cpu().numpy()  # (H, W, 3)
+        pts = pred["points"].squeeze(0).permute(1, 2, 0).cpu().numpy()
+        depth_map = pts[..., 2]
 
-        # Seed ground plane in lower-central road corridor (rows 60%-92%, cols 35%-65%, depth 4-15m)
         H, W, _ = pts.shape
         roi = pts[int(0.60 * H) : int(0.92 * H), int(0.35 * W) : int(0.65 * W)]
         valid_roi = roi[(roi[..., 2] >= 4.0) & (roi[..., 2] <= 15.0)]
@@ -233,21 +274,17 @@ def main() -> None:
         if normal is not None and inlier_ratio >= 0.5:
             cam_heights.append(abs(d))
             inlier_ratios.append(inlier_ratio)
-            # Horizon vanishing line: n_x * (u-cx)/f + n_y * (v-cy)/f + n_z = 0 at u = cx -> v = cy - f * (n_z / n_y)
             v_hor = K_virtual[1, 2] - K_virtual[1, 1] * (normal[2] / normal[1])
             horizon_rows.append(v_hor)
 
-            # Estimate metric scale by comparing UniDepth ground height against DPVO forward displacement
-            rel_T = np.linalg.inv(poses[i]) @ poses[i + 7]
-            vo_step = float(np.linalg.norm(rel_T[:3, 3]))
-            if vo_step > 1e-4:
-                # Forward road patch displacement check using center bottom patch
-                z_med = float(np.median(valid_roi[:, 2]))
-                scales.append(z_med / max(vo_step * 4.0, 1e-3))
+        s_pair = estimate_pair_scale(virtual_frames[i], virtual_frames[i + 7], poses[i], poses[i + 7], K_virtual, depth_map)
+        if s_pair is not None and 0.05 < s_pair < 500.0:
+            scales.append(s_pair)
 
-    # Compute VO trajectory length (scaled by median ratio if GPS available)
+    median_scale = float(np.median(scales)) if scales else 1.0
     vo_dists = np.linalg.norm(np.diff(poses[:, :3, 3], axis=0), axis=1)
     raw_vo_total = float(vo_dists.sum())
+    scaled_vo_m = raw_vo_total * median_scale
 
     gps_dist = None
     if args.dataset == "meteor" and args.meta and os.path.exists(args.meta):
@@ -255,7 +292,10 @@ def main() -> None:
     elif args.dataset == "bengaluru" and args.meta and os.path.exists(args.meta):
         gps_dist = parse_bengaluru_gps_distance(args.meta, args.max_sec)
 
-    # Save horizon visualization on frame 0
+    scale_err_pct = None
+    if gps_dist is not None and gps_dist > 1.0:
+        scale_err_pct = round(abs(scaled_vo_m - gps_dist) / gps_dist * 100.0, 2)
+
     vis = virtual_frames[0].copy()
     if horizon_rows:
         med_hor = int(round(float(np.median(horizon_rows))))
@@ -267,8 +307,10 @@ def main() -> None:
         "video": args.video,
         "frames_sampled": len(virtual_frames),
         "dpvo_tracked_fraction": round(tracked_frac, 4),
-        "raw_vo_distance_units": round(raw_vo_total, 3),
+        "metric_scale_factor": round(median_scale, 4),
+        "scaled_vo_distance_m": round(scaled_vo_m, 2),
         "gps_distance_m": round(gps_dist, 2) if gps_dist is not None else None,
+        "vo_vs_gps_error_pct": scale_err_pct,
         "cam_height_mean_m": round(float(np.mean(cam_heights)), 3) if cam_heights else None,
         "cam_height_std_m": round(float(np.std(cam_heights)), 3) if cam_heights else None,
         "plane_inlier_ratio_mean": round(float(np.mean(inlier_ratios)), 3) if inlier_ratios else None,
