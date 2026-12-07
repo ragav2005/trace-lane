@@ -1,14 +1,15 @@
 import argparse
+import gc
 import json
 import math
 import os
+import shutil
+import subprocess
 import zipfile
 import xml.etree.ElementTree as ET
 import cv2
 import numpy as np
-import pandas as pd
 import torch
-import yaml
 
 from camera_norm import (
     build_pinhole_remap,
@@ -18,7 +19,32 @@ from camera_norm import (
 )
 
 
-def sample_frames_at_fps(video_path: str, target_fps: float, max_seconds: float | None = None):
+def sample_calibration_frames(video_path: str, n_frames: int = 40, max_seconds: float | None = None):
+    cap = cv2.VideoCapture(video_path)
+    src_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    max_frames = int(min(total_frames, (max_seconds * src_fps))) if max_seconds else total_frames
+    targets = set(np.linspace(0, max(0, max_frames - 1), min(n_frames, max_frames), dtype=int).tolist())
+
+    frames = []
+    idx = 0
+    while idx < max_frames and len(frames) < len(targets):
+        ok, frame = cap.read()
+        if not ok:
+            break
+        if idx in targets:
+            frames.append(frame)
+        idx += 1
+    cap.release()
+    return frames
+
+
+def sample_frames_at_fps(
+    video_path: str,
+    target_fps: float,
+    max_seconds: float | None = None,
+    remap: tuple[np.ndarray, np.ndarray] | None = None,
+):
     cap = cv2.VideoCapture(video_path)
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -34,6 +60,8 @@ def sample_frames_at_fps(video_path: str, target_fps: float, max_seconds: float 
         if not ok:
             break
         if idx % step == 0:
+            if remap is not None:
+                frame = cv2.remap(frame, remap[0], remap[1], interpolation=cv2.INTER_LINEAR)
             frames.append(frame)
             pos_ms = cap.get(cv2.CAP_PROP_POS_MSEC)
             timestamps_sec.append(pos_ms / 1000.0 if pos_ms > 0 else idx / src_fps)
@@ -43,31 +71,39 @@ def sample_frames_at_fps(video_path: str, target_fps: float, max_seconds: float 
     return frames, np.array(timestamps_sec, dtype=np.float64), np.array(frame_indices, dtype=np.int64)
 
 
+def resolve_dpvo_weights(weights_path: str) -> str:
+    candidates = [weights_path, "external/DPVO/dpvo.pth", "external/DPVO/models/dpvo.pth"]
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    raise FileNotFoundError(f"DPVO weights not found at {weights_path}.")
+
+
 def run_dpvo(frames_bgr: list[np.ndarray], K_virtual: np.ndarray, weights_path: str):
     from dpvo.config import cfg
     from dpvo.dpvo import DPVO
     from scipy.spatial.transform import Rotation
 
-    if not os.path.exists(weights_path):
-        os.makedirs(os.path.dirname(weights_path), exist_ok=True)
-        url = "https://huggingface.co/datasets/princeton-vl/DPVO/resolve/main/dpvo.pth"
-        torch.hub.download_url_to_file(url, weights_path)
-
+    resolved_weights = resolve_dpvo_weights(weights_path)
     cfg.merge_from_list(["BUFFER_SIZE", 2048, "PATCHES_PER_FRAME", 80])
     h, w = frames_bgr[0].shape[:2]
-    slam = DPVO(cfg, weights_path, ht=h, wd=w, viz=False)
+    slam = DPVO(cfg, resolved_weights, ht=h, wd=w, viz=False)
     intrinsics = torch.tensor(
         [K_virtual[0, 0], K_virtual[1, 1], K_virtual[0, 2], K_virtual[1, 2]],
         dtype=torch.float32,
         device="cuda",
     )
 
-    for t, bgr in enumerate(frames_bgr):
-        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        img_t = torch.from_numpy(rgb).permute(2, 0, 1).cuda()
-        slam(t, img_t, intrinsics)
+    with torch.no_grad():
+        for t, bgr in enumerate(frames_bgr):
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            img_t = torch.from_numpy(rgb).permute(2, 0, 1).cuda()
+            slam(t, img_t, intrinsics)
+        poses, tstamps = slam.terminate()
 
-    poses, tstamps = slam.terminate()
+    del slam, intrinsics
+    torch.cuda.empty_cache()
+
     mats = []
     for p in poses:
         T = np.eye(4, dtype=np.float64)
@@ -80,6 +116,27 @@ def run_dpvo(frames_bgr: list[np.ndarray], K_virtual: np.ndarray, weights_path: 
     return mats, tstamps
 
 
+def triangulate_correspondences(
+    pts_a: np.ndarray,
+    pts_b: np.ndarray,
+    T_wc_a: np.ndarray,
+    T_wc_b: np.ndarray,
+    K: np.ndarray,
+) -> np.ndarray | None:
+    """Triangulate 2D correspondences (N, 2) into camera-a 3D coordinates (N, 3) in VO units."""
+    T_ba = np.linalg.inv(T_wc_b) @ T_wc_a
+    if np.linalg.norm(T_ba[:3, 3]) < 1e-4:
+        return None
+    P_a = K @ np.hstack([np.eye(3), np.zeros((3, 1))])
+    P_b = K @ T_ba[:3, :4]
+    pts_4d = cv2.triangulatePoints(P_a, P_b, pts_a.T, pts_b.T)
+    w = pts_4d[3]
+    valid = np.abs(w) > 1e-8
+    pts_3d = np.full((len(pts_a), 3), np.nan, dtype=np.float64)
+    pts_3d[valid] = (pts_4d[:3, valid] / w[valid]).T
+    return pts_3d
+
+
 def estimate_pair_scale(
     frame_a: np.ndarray,
     frame_b: np.ndarray,
@@ -87,47 +144,62 @@ def estimate_pair_scale(
     T_wc_b: np.ndarray,
     K: np.ndarray,
     depth_map_a: np.ndarray,
-) -> float | None:
-    """Triangulate road features between frame a and b using unscaled VO pose, compare with metric depth."""
+    valid_mask: np.ndarray | None = None,
+) -> tuple[float | None, np.ndarray | None]:
+    """Return (median depth scale vs UniDepthV2, triangulated VO-unit road 3D points)."""
     gray_a = cv2.cvtColor(frame_a, cv2.COLOR_BGR2GRAY)
     gray_b = cv2.cvtColor(frame_b, cv2.COLOR_BGR2GRAY)
     H, W = gray_a.shape
 
     mask = np.zeros_like(gray_a)
-    mask[int(0.55 * H) : int(0.92 * H), int(0.20 * W) : int(0.80 * W)] = 255
-    pts_a = cv2.goodFeaturesToTrack(gray_a, maxCorners=200, qualityLevel=0.01, minDistance=12, mask=mask)
+    mask[int(0.58 * H) : int(0.92 * H), int(0.20 * W) : int(0.80 * W)] = 255
+    if valid_mask is not None:
+        # Erode valid_mask to keep features well away from any black remap border
+        eroded = cv2.erode(valid_mask.astype(np.uint8) * 255, np.ones((15, 15), np.uint8))
+        mask = cv2.bitwise_and(mask, eroded)
+
+    pts_a = cv2.goodFeaturesToTrack(gray_a, maxCorners=250, qualityLevel=0.01, minDistance=12, mask=mask)
     if pts_a is None or len(pts_a) < 15:
-        return None
+        return None, None
 
     pts_b, status, _ = cv2.calcOpticalFlowPyrLK(gray_a, gray_b, pts_a, None)
     valid = status.squeeze(-1) == 1
     if valid.sum() < 12:
-        return None
+        return None, None
     pts_a = pts_a[valid].reshape(-1, 2)
     pts_b = pts_b[valid].reshape(-1, 2)
 
-    # Relative transform from camera a to camera b: T_ba = inv(T_wc_b) @ T_wc_a
-    T_ba = np.linalg.inv(T_wc_b) @ T_wc_a
-    if np.linalg.norm(T_ba[:3, 3]) < 1e-4:
-        return None
+    # Require actual pixel parallax (> 1.5 px) so stationary frames don't explode triangulation
+    flow_mag = np.linalg.norm(pts_b - pts_a, axis=-1)
+    moving = flow_mag > 1.5
+    if moving.sum() < 10:
+        return None, None
+    pts_a = pts_a[moving]
+    pts_b = pts_b[moving]
 
-    P_a = K @ np.hstack([np.eye(3), np.zeros((3, 1))])
-    P_b = K @ T_ba[:3, :4]
-    pts_4d = cv2.triangulatePoints(P_a, P_b, pts_a.T, pts_b.T)
-    z_vo = pts_4d[2] / np.maximum(pts_4d[3], 1e-8)
+    pts_3d_vo = triangulate_correspondences(pts_a, pts_b, T_wc_a, T_wc_b, K)
+    if pts_3d_vo is None:
+        return None, None
 
+    z_vo = pts_3d_vo[:, 2]
     u_idx = np.clip(np.round(pts_a[:, 0]).astype(int), 0, W - 1)
     v_idx = np.clip(np.round(pts_a[:, 1]).astype(int), 0, H - 1)
     z_metric = depth_map_a[v_idx, u_idx]
 
-    good = (z_vo > 0.05) & (z_metric >= 3.0) & (z_metric <= 35.0)
+    good = np.isfinite(z_vo) & (z_vo > 0.05) & (z_metric >= 3.0) & (z_metric <= 35.0)
     if good.sum() < 8:
-        return None
-    return float(np.median(z_metric[good] / z_vo[good]))
+        return None, None
+    scale = float(np.median(z_metric[good] / z_vo[good]))
+    return scale, pts_3d_vo[good]
 
 
-def fit_ground_plane_ransac(points_3d: np.ndarray, n_iters: int = 300, thresh: float = 0.06):
-    """Fit plane n.X + d = 0 with upward normal (ny < 0 in camera frame x-right, y-down, z-forward)."""
+def fit_ground_plane_ransac(
+    points_3d: np.ndarray,
+    n_iters: int = 300,
+    thresh: float = 0.10,
+    min_abs_ny: float = 0.85,
+):
+    """Fit plane n.X + d = 0 with upward normal (ny <= -min_abs_ny in x-right, y-down, z-forward frame)."""
     rng = np.random.default_rng(42)
     N = len(points_3d)
     if N < 30:
@@ -144,6 +216,8 @@ def fit_ground_plane_ransac(points_3d: np.ndarray, n_iters: int = 300, thresh: f
         normal /= norm
         if normal[1] > 0:
             normal = -normal
+        if abs(normal[1]) < min_abs_ny:
+            continue
         d = -np.dot(normal, p0)
         dists = np.abs(points_3d @ normal + d)
         inliers = dists < thresh
@@ -160,6 +234,8 @@ def fit_ground_plane_ransac(points_3d: np.ndarray, n_iters: int = 300, thresh: f
     normal = vh[-1]
     if normal[1] > 0:
         normal = -normal
+    if abs(normal[1]) < min_abs_ny:
+        return None, None, 0.0
     d = -np.dot(normal, centroid)
     return normal, float(d), best_count / N
 
@@ -167,12 +243,16 @@ def fit_ground_plane_ransac(points_3d: np.ndarray, n_iters: int = 300, thresh: f
 def parse_meteor_gps_distance(fxml_zip: str, start_idx: int, end_idx: int) -> float | None:
     coords = []
     with zipfile.ZipFile(fxml_zip, "r") as zf:
-        names_set = set(zf.namelist())
+        xml_map = {}
+        for name in zf.namelist():
+            if name.endswith(".xml"):
+                base = os.path.basename(name)
+                xml_map[base] = name
         for idx in range(start_idx, end_idx + 1, 15):
-            name = f"Annotations/frame_{idx:06d}.xml"
-            if name not in names_set:
+            key = f"frame_{idx:06d}.xml"
+            if key not in xml_map:
                 continue
-            root = ET.fromstring(zf.read(name))
+            root = ET.fromstring(zf.read(xml_map[key]))
             lat_el = root.find(".//GPSData/latitude")
             lon_el = root.find(".//GPSData/longitude")
             if lat_el is not None and lon_el is not None:
@@ -190,24 +270,39 @@ def parse_meteor_gps_distance(fxml_zip: str, start_idx: int, end_idx: int) -> fl
     return dist
 
 
-def parse_bengaluru_gps_distance(csv_path: str, duration_sec: float) -> float | None:
+def parse_bengaluru_gps_distances(csv_path: str, duration_sec: float) -> tuple[float | None, float | None]:
+    """Return (speed_integrated_m, haversine_1hz_m) over the first duration_sec of the Bengaluru CSV."""
+    import pandas as pd
     df = pd.read_csv(csv_path)
     df = df[(df["Latitude"].abs() > 1.0) & (df["Longitude"].abs() > 1.0)].copy()
     if len(df) < 2:
-        return None
+        return None, None
     t0 = df["Timestamp"].iloc[0]
-    df = df[df["Timestamp"] <= t0 + duration_sec * 1000.0]
-    coords = list(zip(df["Latitude"], df["Longitude"]))
-    dist = 0.0
+    df = df[df["Timestamp"] <= t0 + duration_sec * 1000.0].reset_index(drop=True)
+
+    speed_dist = None
+    if "speed" in df.columns:
+        dt = np.diff(df["Timestamp"].values) / 1000.0
+        dt = np.clip(dt, 0.0, 2.0)
+        v = np.clip(df["speed"].values[:-1], 0.0, 40.0)
+        speed_dist = float(np.sum(v * dt))
+
+    # Downsample to ~1 Hz to suppress 20 Hz GPS position jitter
+    sec_bins = ((df["Timestamp"] - t0) // 1000).astype(int)
+    df_1hz = df.groupby(sec_bins)[["Latitude", "Longitude"]].median().reset_index(drop=True)
+    coords = list(zip(df_1hz["Latitude"], df_1hz["Longitude"]))
+    hav_dist = 0.0
     for (lat1, lon1), (lat2, lon2) in zip(coords[:-1], coords[1:]):
         dlat = math.radians(lat2 - lat1)
         dlon = math.radians(lon2 - lon1)
         a = math.sin(dlat / 2) ** 2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2) ** 2
-        dist += 6371000.0 * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-    return dist
+        hav_dist += 6371000.0 * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    return speed_dist, float(hav_dist)
 
 
 def main() -> None:
+    import yaml
+    from tqdm import tqdm
     parser = argparse.ArgumentParser(description="Phase 1 Kill Switch Test 1: Geometry, Scale, Ground Plane & Horizon.")
     parser.add_argument("--dataset", choices=["bengaluru", "meteor"], required=True)
     parser.add_argument("--video", required=True, help="Path to raw MP4 clip.")
@@ -226,23 +321,28 @@ def main() -> None:
         gates["virtual_camera"]["hfov_deg"],
     )
 
-    raw_frames, ts_sec, frame_idx = sample_frames_at_fps(args.video, target_fps=15.0, max_seconds=args.max_sec)
-    print(f"Sampled {len(raw_frames)} frames at ~15 fps from {args.video}")
-
     if args.dataset == "bengaluru":
         K_src = np.array([[1250.6, 0.0, 978.4], [0.0, 1254.8, 562.1], [0.0, 0.0, 1.0]], dtype=np.float64)
         dist = np.array([0.0936, -0.5403, 7.2525e-04, 0.0084, 0.7632], dtype=np.float64)
         map_x, map_y = build_pinhole_remap(K_src, dist, K_virtual)
-        cam_meta = {"source": "pocoX3_calib_yaml", "K_src": K_src.tolist(), "dist": dist.tolist()}
+        cam_meta = {"source": "pocoX3_calib_yaml", "K_src": K_src.tolist(), "dist": dist.tolist(), "K_virtual": K_virtual.tolist()}
     else:
-        calib_subset = [raw_frames[i] for i in np.linspace(0, len(raw_frames) - 1, min(20, len(raw_frames)), dtype=int)]
+        calib_subset = sample_calibration_frames(args.video, n_frames=40, max_seconds=args.max_sec)
         map_x, map_y, cam_meta = estimate_geocalib_remap(calib_subset, K_virtual, device="cuda")
+        del calib_subset
+        gc.collect()
 
     save_camera_contract(os.path.join(args.out_dir, f"{args.dataset}_camera.json"), cam_meta)
-    virtual_frames = [cv2.remap(f, map_x, map_y, interpolation=cv2.INTER_LINEAR) for f in raw_frames]
+    virtual_frames, ts_sec, frame_idx = sample_frames_at_fps(
+        args.video, target_fps=15.0, max_seconds=args.max_sec, remap=(map_x, map_y)
+    )
+    valid_mask = (virtual_frames[0].sum(axis=-1) > 0)
+    black_frac = float((~valid_mask).mean())
+    print(f"Sampled & remapped {len(virtual_frames)} frames at ~15 fps (black_border={black_frac:.1%})")
     cv2.imwrite(os.path.join(args.out_dir, f"{args.dataset}_undistorted_sample.jpg"), virtual_frames[0])
 
     poses, tracked_ts = run_dpvo(virtual_frames, K_virtual, weights_path="external/weights/dpvo.pth")
+    gc.collect()
     tracked_frac = len(poses) / max(1, len(virtual_frames))
     print(f"DPVO tracked {len(poses)}/{len(virtual_frames)} frames ({tracked_frac:.1%})")
 
@@ -250,47 +350,79 @@ def main() -> None:
     from unidepth.utils.camera import Pinhole
 
     depth_model = UniDepthV2.from_pretrained("lpiccinelli/unidepth-v2-vitl14").cuda().eval()
+    depth_model.resolution_level = 5
     K_t = torch.from_numpy(K_virtual).float().cuda().unsqueeze(0)
     cam_obj = Pinhole(K=K_t)
 
     sample_indices = list(range(0, len(poses) - 8, 7))
     scales = []
+    vo_heights = []
     cam_heights = []
     horizon_rows = []
     inlier_ratios = []
+    plane_fail_count = 0
 
-    for i in sample_indices:
+    for i in tqdm(sample_indices, desc=f"UniDepthV2 ({args.dataset})"):
         rgb = cv2.cvtColor(virtual_frames[i], cv2.COLOR_BGR2RGB)
         img_t = torch.from_numpy(rgb).permute(2, 0, 1).float().cuda().unsqueeze(0) / 255.0
         with torch.no_grad():
             pred = depth_model.infer(img_t, cam_obj)
-        pts = pred["points"].squeeze(0).permute(1, 2, 0).cpu().numpy()
+        pts = pred["points"].squeeze(0).permute(1, 2, 0).float().cpu().numpy()
+        del pred, img_t
         depth_map = pts[..., 2]
 
         H, W, _ = pts.shape
-        roi = pts[int(0.60 * H) : int(0.92 * H), int(0.35 * W) : int(0.65 * W)]
-        valid_roi = roi[(roi[..., 2] >= 4.0) & (roi[..., 2] <= 15.0)]
-        normal, d, inlier_ratio = fit_ground_plane_ransac(valid_roi)
-        if normal is not None and inlier_ratio >= 0.5:
+        r0, r1 = int(0.60 * H), int(0.92 * H)
+        c0, c1 = int(0.30 * W), int(0.70 * W)
+        roi_pts = pts[r0:r1, c0:c1]
+        roi_valid = valid_mask[r0:r1, c0:c1] & (roi_pts[..., 2] >= 3.0) & (roi_pts[..., 2] <= 25.0)
+        valid_roi = roi_pts[roi_valid]
+
+        normal, d, inlier_ratio = fit_ground_plane_ransac(valid_roi, thresh=0.10, min_abs_ny=0.85)
+        if normal is not None and inlier_ratio >= 0.50:
             cam_heights.append(abs(d))
             inlier_ratios.append(inlier_ratio)
             v_hor = K_virtual[1, 2] - K_virtual[1, 1] * (normal[2] / normal[1])
-            horizon_rows.append(v_hor)
+            if 0.0 <= v_hor < H:
+                horizon_rows.append(float(v_hor))
+        else:
+            plane_fail_count += 1
 
-        s_pair = estimate_pair_scale(virtual_frames[i], virtual_frames[i + 7], poses[i], poses[i + 7], K_virtual, depth_map)
+        s_pair, pts_vo = estimate_pair_scale(
+            virtual_frames[i], virtual_frames[i + 7], poses[i], poses[i + 7], K_virtual, depth_map, valid_mask=valid_mask
+        )
         if s_pair is not None and 0.05 < s_pair < 500.0:
             scales.append(s_pair)
+        if pts_vo is not None and len(pts_vo) >= 30:
+            n_vo, d_vo, inl_vo = fit_ground_plane_ransac(pts_vo, thresh=0.05, min_abs_ny=0.80)
+            if n_vo is not None and inl_vo >= 0.50 and abs(d_vo) > 1e-3:
+                vo_heights.append(abs(d_vo))
+
+    if not cam_heights:
+        raise RuntimeError(f"Ground-plane RANSAC failed on all {len(sample_indices)} sampled frames for {args.dataset}.")
 
     median_scale = float(np.median(scales)) if scales else 1.0
+    cam_height_median = float(np.median(cam_heights))
+    scale_from_cam_height = (
+        round(cam_height_median / float(np.median(vo_heights)), 4) if vo_heights else None
+    )
+    scale_method_diff_pct = (
+        round(abs(median_scale - scale_from_cam_height) / max(median_scale, 1e-6) * 100.0, 2)
+        if scale_from_cam_height is not None
+        else None
+    )
+
     vo_dists = np.linalg.norm(np.diff(poses[:, :3, 3], axis=0), axis=1)
-    raw_vo_total = float(vo_dists.sum())
-    scaled_vo_m = raw_vo_total * median_scale
+    scaled_vo_m = float(vo_dists.sum()) * median_scale
+    duration_actual = float(ts_sec[-1] - ts_sec[0]) if len(ts_sec) > 1 else args.max_sec
+    implied_speed_kmh = round((scaled_vo_m / max(duration_actual, 1.0)) * 3.6, 2)
 
     gps_dist = None
+    gps_haversine_1hz = None
     if args.dataset == "meteor" and args.meta and os.path.exists(args.meta):
         gps_dist = parse_meteor_gps_distance(args.meta, int(frame_idx[0]), int(frame_idx[-1]))
     elif args.dataset == "bengaluru" and args.meta and os.path.exists(args.meta):
-        gps_dist = parse_bengaluru_gps_distance(args.meta, args.max_sec)
+        gps_dist, gps_haversine_1hz = parse_bengaluru_gps_distances(args.meta, duration_actual)
 
     scale_err_pct = None
     if gps_dist is not None and gps_dist > 1.0:
@@ -305,15 +437,25 @@ def main() -> None:
     report = {
         "dataset": args.dataset,
         "video": args.video,
+        "virtual_hfov_deg": gates["virtual_camera"]["hfov_deg"],
+        "black_border_fraction": round(black_frac, 4),
         "frames_sampled": len(virtual_frames),
         "dpvo_tracked_fraction": round(tracked_frac, 4),
-        "metric_scale_factor": round(median_scale, 4),
+        "geocalib_focal_mean_px": cam_meta.get("focal_mean_px"),
+        "geocalib_focal_cv_trimmed": cam_meta.get("focal_cv"),
+        "geocalib_focal_cv_raw": cam_meta.get("focal_cv_raw"),
+        "metric_scale_unidepth": round(median_scale, 4),
+        "metric_scale_cam_height": scale_from_cam_height,
+        "scale_methods_diff_pct": scale_method_diff_pct,
         "scaled_vo_distance_m": round(scaled_vo_m, 2),
+        "implied_speed_kmh": implied_speed_kmh,
         "gps_distance_m": round(gps_dist, 2) if gps_dist is not None else None,
+        "gps_haversine_1hz_m": round(gps_haversine_1hz, 2) if gps_haversine_1hz is not None else None,
         "vo_vs_gps_error_pct": scale_err_pct,
-        "cam_height_mean_m": round(float(np.mean(cam_heights)), 3) if cam_heights else None,
-        "cam_height_std_m": round(float(np.std(cam_heights)), 3) if cam_heights else None,
-        "plane_inlier_ratio_mean": round(float(np.mean(inlier_ratios)), 3) if inlier_ratios else None,
+        "cam_height_mean_m": round(float(np.mean(cam_heights)), 3),
+        "cam_height_std_m": round(float(np.std(cam_heights)), 3),
+        "plane_inlier_ratio_mean": round(float(np.mean(inlier_ratios)), 3),
+        "plane_fail_frames": plane_fail_count,
         "horizon_v_px_median": round(float(np.median(horizon_rows)), 1) if horizon_rows else None,
     }
     report_path = os.path.join(args.out_dir, f"{args.dataset}_p1_geometry_report.json")
