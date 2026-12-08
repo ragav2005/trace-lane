@@ -174,6 +174,41 @@ def foe_points(
     return np.array(us, dtype=np.float64), np.array(vs, dtype=np.float64)
 
 
+def road_roi_mask(
+    height: int,
+    width: int,
+    K: np.ndarray,
+    horizon_v: float,
+    bottom_row: int | None = None,
+    min_rows_below_horizon: float = 30.0,
+    half_width_m: float = 3.0,
+    h_guess_m: float = 1.4,
+) -> np.ndarray:
+    """Road region placed relative to the horizon, not at fixed image fractions.
+
+    Rows start ``min_rows_below_horizon`` px below the horizon (~40 m at f=831, h=1.4) and the
+    lateral extent is +-``half_width_m`` on a flat road: |u - cx| <= half_width * (v - hor) / h.
+    ``h_guess_m`` only shapes the region; the height itself is measured from the points.
+    """
+    bottom_row = height if bottom_row is None else min(height, bottom_row)
+    v = np.arange(height, dtype=np.float64)[:, None]
+    u = np.arange(width, dtype=np.float64)[None, :]
+    dv = v - horizon_v
+    rows_ok = (dv >= min_rows_below_horizon) & (v < bottom_row)
+    cols_ok = np.abs(u - K[0, 2]) <= half_width_m * np.maximum(dv, 0.0) / h_guess_m
+    return rows_ok & cols_ok
+
+
+def dpvo_crop_rows(h_full: int, top_frac: float, bottom_frac: float, multiple: int = 16) -> tuple[int, int]:
+    """(top, bottom) rows kept for DPVO; height is a multiple of 16. Cropping the top shifts cy by -top."""
+    top = int(math.floor(h_full * max(0.0, min(0.5, float(top_frac)))))
+    bottom = int(math.floor(h_full * (1.0 - max(0.0, min(0.4, float(bottom_frac))))))
+    h = bottom - top
+    h -= h % multiple
+    h = max(multiple * 4, h)
+    return top, top + h
+
+
 def dpvo_crop_height(h_full: int, crop_bottom_frac: float, multiple: int = 16, max_frac: float = 0.4) -> int:
     """Rows kept for DPVO after removing the bottom band, rounded down to a multiple of 16."""
     frac = max(0.0, min(max_frac, float(crop_bottom_frac)))
@@ -270,6 +305,12 @@ class GpsTrack:
 
     def speed(self, t0: float, t1: float) -> float:
         return self.dist(t0, t1) / max(t1 - t0, 1e-9)
+
+    def shifted(self, lag_s: float) -> "GpsTrack":
+        """Re-time the track for a GPS clock that runs ``lag_s`` late: video t <-> GPS t + lag."""
+        fn = self.course_fn
+        course = (lambda a, b: fn(a + lag_s, b + lag_s)) if fn is not None else None
+        return GpsTrack(self.t - lag_s, self.cum_m.copy(), course_fn=course, source=f"{self.source}+lag{lag_s:+.2f}s")
 
 
 def gps_track_from_speed(t_rel: np.ndarray, speed_mps: np.ndarray, **kw) -> GpsTrack:
@@ -419,6 +460,8 @@ def evaluate_vo_against_gps(
         "seg3s_err_median_pct": None,
         "seg3s_err_p90_pct": None,
         "seg3s_err_loo_median_pct": None,
+        "seg3s_err_flank_median_pct": None,
+        "seg3s_err_flank_p90_pct": None,
         "tracked_fraction": None,
         "scaled_vo_piecewise_m_circular": None,
         "windows": windows,
@@ -450,8 +493,9 @@ def evaluate_vo_against_gps(
             out["yaw_slope"] = round(float((g * v).sum() / (g * g).sum()), 4)
 
     # 3 s segments (the ego-footprint horizon)
-    seg_errs, seg_loo, tracked = [], [], []
+    seg_errs, seg_loo, seg_flank, tracked = [], [], [], []
     seg_records = []
+    flank_sec = (window_sec - seg_sec) / 2.0
     t0 = 0.0
     while t0 + seg_sec <= t_end + 1e-9:
         t1 = t0 + seg_sec
@@ -465,13 +509,23 @@ def evaluate_vo_against_gps(
                 neigh = [by_idx[j]["scale"] for j in (k - 1, k + 1) if j in by_idx]
                 if neigh:
                     seg_loo.append(abs(vo_dist(t0, t1) * float(np.mean(neigh)) - d_gps) / d_gps * 100.0)
+                # continuous ("flank") scale: from the seconds just before and after the
+                # segment, never the segment itself -> honest for a sliding-scale pipeline
+                fa0, fb1 = max(0.0, t0 - flank_sec), min(t_end, t1 + flank_sec)
+                g_fl = track.dist(fa0, t0) + track.dist(t1, fb1) if track.covers(fa0, fb1) else 0.0
+                v_fl = vo_dist(fa0, t0) + vo_dist(t1, fb1)
+                flank_err = None
+                if (t0 - fa0) + (fb1 - t1) >= flank_sec and v_fl > 1e-12 and g_fl / ((t0 - fa0) + (fb1 - t1)) >= min_speed_mps:
+                    flank_err = abs(vo_dist(t0, t1) * g_fl / v_fl - d_gps) / d_gps * 100.0
+                    seg_flank.append(flank_err)
                 jump = False
                 if step_anomaly is not None and len(step_anomaly):
                     m = (ts_rel[:-1] >= t0) & (ts_rel[:-1] < t1)
                     jump = bool(np.any(step_anomaly[: len(m)][m[: len(step_anomaly)]]))
                 ok = (err <= seg_track_tol_pct) and not jump
                 tracked.append(ok)
-                seg_records.append({"t": [round(t0, 1), round(t1, 1)], "err_pct": round(err, 2), "vo_jump": jump})
+                seg_records.append({"t": [round(t0, 1), round(t1, 1)], "err_pct": round(err, 2),
+                                    "err_flank_pct": round(flank_err, 2) if flank_err is not None else None, "vo_jump": jump})
         t0 += seg_step_sec
 
     step_scales = np.array([by_idx[int(t // window_sec)]["scale"] if int(t // window_sec) in by_idx else s_med for t in ts_rel[:-1]])
@@ -489,6 +543,8 @@ def evaluate_vo_against_gps(
             "seg3s_err_median_pct": round(float(np.median(seg_errs)), 2) if seg_errs else None,
             "seg3s_err_p90_pct": round(float(np.percentile(seg_errs, 90)), 2) if seg_errs else None,
             "seg3s_err_loo_median_pct": round(float(np.median(seg_loo)), 2) if seg_loo else None,
+            "seg3s_err_flank_median_pct": round(float(np.median(seg_flank)), 2) if seg_flank else None,
+            "seg3s_err_flank_p90_pct": round(float(np.percentile(seg_flank, 90)), 2) if seg_flank else None,
             "tracked_fraction": round(float(np.mean(tracked)), 4) if tracked else None,
             "scaled_vo_piecewise_m_circular": round(float(np.sum(vo_step * step_scales)), 2),
             "segments_3s": seg_records,
@@ -501,41 +557,60 @@ def estimate_gps_time_offset(
     poses: np.ndarray,
     ts_rel: np.ndarray,
     track: GpsTrack,
-    lags_s: np.ndarray | None = None,
+    max_lag_s: float = 4.0,
     bin_s: float = 1.0,
+    min_corr: float = 0.90,
+    min_gain: float = 0.03,
 ) -> dict:
-    """Lag (s) maximising the correlation of VO and GPS speed profiles (scale-free diagnostic).
+    """Lag (s) maximising the correlation of VO and GPS speed profiles (scale-free).
 
-    Positive lag means GPS lags the video: GPS(t + lag) matches VO(t).
+    Positive lag means the GPS clock runs late: GPS(t + lag) matches VO(t); apply it with
+    ``track.shifted(lag)``. Coarse 0.25 s search over +-max_lag_s, then 0.05 s refinement.
+    ``confident`` requires a strong correlation, a clear gain over zero lag, and a best lag
+    away from the search edge -- on near-constant-speed clips the profile carries no timing
+    information and the lag must not be applied.
     """
-    lags_s = np.arange(-3.0, 3.01, 0.25) if lags_s is None else lags_s
     n = min(len(poses), len(ts_rel))
     vo_cum = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(poses[:n, :3, 3], axis=0), axis=1))])
     t_end = min(float(ts_rel[n - 1]), track.t_end)
     edges = np.arange(0.0, t_end - bin_s + 1e-9, bin_s)
+    empty = {"best_lag_s": None, "corr_at_best": None, "corr_at_zero": None, "confident": False}
     if len(edges) < 8:
-        return {"best_lag_s": None, "corr_at_best": None, "corr_at_zero": None}
+        return empty
     vo_v = np.interp(edges + bin_s, ts_rel[:n], vo_cum) - np.interp(edges, ts_rel[:n], vo_cum)
-    best = (None, -2.0)
-    corr0 = None
-    for lag in lags_s:
+
+    def corr(lag: float) -> float | None:
         a, b = edges + lag, edges + lag + bin_s
         ok = (a >= track.t[0]) & (b <= track.t_end)
         if ok.sum() < 8:
-            continue
+            return None
         g = np.interp(b[ok], track.t, track.cum_m) - np.interp(a[ok], track.t, track.cum_m)
         v = vo_v[ok]
         if np.std(g) < 1e-9 or np.std(v) < 1e-12:
-            continue
-        c = float(np.corrcoef(v, g)[0, 1])
-        if abs(lag) < 1e-9:
-            corr0 = c
-        if c > best[1]:
-            best = (float(lag), c)
+            return None
+        return float(np.corrcoef(v, g)[0, 1])
+
+    def search(lags):
+        best = (None, -2.0)
+        for lag in lags:
+            c = corr(float(lag))
+            if c is not None and c > best[1]:
+                best = (float(lag), c)
+        return best
+
+    coarse = search(np.arange(-max_lag_s, max_lag_s + 1e-9, 0.25))
+    if coarse[0] is None:
+        return empty
+    fine = search(np.arange(coarse[0] - 0.25, coarse[0] + 0.25 + 1e-9, 0.05))
+    best_lag, best_c = fine if fine[0] is not None else coarse
+    c0 = corr(0.0)
+    at_edge = abs(abs(coarse[0]) - max_lag_s) < 1e-9
+    confident = bool(best_c >= min_corr and c0 is not None and best_c - c0 >= min_gain and not at_edge)
     return {
-        "best_lag_s": best[0],
-        "corr_at_best": round(best[1], 4) if best[0] is not None else None,
-        "corr_at_zero": round(corr0, 4) if corr0 is not None else None,
+        "best_lag_s": round(best_lag, 2),
+        "corr_at_best": round(best_c, 4),
+        "corr_at_zero": round(c0, 4) if c0 is not None else None,
+        "confident": confident,
     }
 
 

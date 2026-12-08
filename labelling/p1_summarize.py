@@ -14,6 +14,8 @@ COLS = [
     ("winErr%", lambda r, p: r.get("gps_window_err_median_pct")),
     ("looErr%", lambda r, p: r.get("gps_window_err_loo_median_pct")),
     ("seg3s%", lambda r, p: r.get("seg3s_err_median_pct")),
+    ("flank%", lambda r, p: r.get("seg3s_err_flank_median_pct")),
+    ("flankP90", lambda r, p: r.get("seg3s_err_flank_p90_pct")),
     ("hdgMed", lambda r, p: r.get("heading_err_median_deg")),
     ("hdgMax", lambda r, p: r.get("heading_err_max_deg")),
     ("hSrc", lambda r, p: {"unidepth_v2": "UD", "vo_gps_triangulation": "VOGPS"}.get(r.get("cam_height_source"), "-")),
@@ -24,6 +26,8 @@ COLS = [
     ("horPx", lambda r, p: r.get("horizon_v_px_median")),
     ("foeDiff", lambda r, p: r.get("horizon_foe_vs_plane_px")),
     ("gpsLag", lambda r, p: (r.get("gps_time_offset") or {}).get("best_lag_s")),
+    ("lagUsed", lambda r, p: r.get("gps_time_offset_applied_s")),
+    ("roi", lambda r, p: {"foe_horizon": "hor", "fixed_trapezoid_fallback": "FIXED"}.get(r.get("road_roi_source"), "-")),
     ("GATE", lambda r, p: (r.get("gates") or {}).get("overall")),
 ]
 

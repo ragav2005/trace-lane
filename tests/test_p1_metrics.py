@@ -14,6 +14,7 @@ from p1_metrics import (  # noqa: E402
     bottom_band_static_profile,
     detect_step_anomalies,
     dpvo_crop_height,
+    dpvo_crop_rows,
     ecef_course_fn,
     estimate_gps_time_offset,
     evaluate_geometry_gates,
@@ -24,6 +25,7 @@ from p1_metrics import (  # noqa: E402
     ground_height_from_points,
     height_stability,
     plane_horizon_row,
+    road_roi_mask,
     triangulate_correspondences,
 )
 
@@ -268,12 +270,62 @@ def test_bottom_band_static_profile_detects_hood():
     assert prof["8-12%"] < 0.05
 
 
-def test_gps_time_offset_recovered():
-    d = make_drive(speed_fn=lambda t: 7.0 + 4.0 * math.sin(t / 3.0))
-    lag = 1.0
-    track = gps_track_from_speed(d["t"] + lag, d["speed"])  # GPS stamps 1 s late
-    r = estimate_gps_time_offset(scaled(d["poses"], 5.0), d["t"], track)
-    assert r["best_lag_s"] == pytest.approx(lag, abs=0.26)
+def test_gps_time_offset_recovered_and_applied():
+    # turn ends right at the window's closing course span, so a 1.35 s heading lag matters
+    d = make_drive(speed_fn=lambda t: 7.0 + 4.0 * math.sin(t / 3.0), yaw_rate_fn=lambda t: 9.0 if 33 <= t < 39 else 0.0)
+    lag = 1.35
+    track = gps_track_from_speed(d["t"] + lag, d["speed"], course_fn=heading_course_fn(d["t"] + lag, d["heading_deg"]))
+    vo = scaled(d["poses"], 5.0)
+    r = estimate_gps_time_offset(vo, d["t"], track)
+    assert r["best_lag_s"] == pytest.approx(lag, abs=0.06)
+    assert r["confident"] and r["corr_at_best"] > r["corr_at_zero"]
+    bad = evaluate_vo_against_gps(vo, d["t"], track)
+    good = evaluate_vo_against_gps(vo, d["t"], track.shifted(r["best_lag_s"]))
+    assert good["seg3s_err_median_pct"] < 1.0 < bad["seg3s_err_median_pct"]
+    assert abs(good["yaw_slope"] - 1.0) < 0.03 < abs(bad["yaw_slope"] - 1.0)  # lag fix also repairs turn headings
+
+
+def test_gps_time_offset_not_confident_at_constant_speed():
+    d = make_drive(speed_fn=lambda t: 20.0)
+    rng = np.random.default_rng(5)
+    noisy = d["speed"] + rng.normal(0, 0.3, len(d["speed"]))
+    vo = scaled(d["poses"], 5.0)
+    steps = np.diff(vo[:, :3, 3], axis=0) * (1.0 + rng.normal(0, 0.02, (len(vo) - 1, 1)))  # VO jitter
+    vo[1:, :3, 3] = np.cumsum(steps, axis=0)
+    r = estimate_gps_time_offset(vo, d["t"], gps_track_from_speed(d["t"], noisy))
+    assert r["best_lag_s"] is not None and r["corr_at_best"] < 0.9  # evaluated, but no timing signal
+    assert not r["confident"]
+
+
+def test_flank_scale_handles_smooth_drift():
+    """DPVO-style 4x scale drift over 60 s: a continuous flank scale tracks it, window scale lags."""
+    d = make_drive()
+    vo = d["poses"].copy()
+    steps = np.diff(vo[:, :3, 3], axis=0) * np.exp(-np.log(4.0) * d["t"][:-1, None] / 60.0)
+    vo[1:, :3, 3] = np.cumsum(steps, axis=0)
+    r = evaluate_vo_against_gps(vo, d["t"], gps_track_from_speed(d["t"], d["speed"]))
+    assert r["scale_gps_cv"] > 0.3
+    assert r["seg3s_err_flank_median_pct"] < 1.0 < r["seg3s_err_median_pct"]
+    assert r["seg3s_err_flank_p90_pct"] < 2.0
+
+
+def test_road_roi_below_horizon_and_widens():
+    hor = 382.0
+    m = road_roi_mask(544, 960, K, hor, bottom_row=520)
+    rows = np.where(m.any(axis=1))[0]
+    assert rows.min() >= hor + 30 and rows.max() < 520
+    widths = m.sum(axis=1)
+    assert widths[rows.max()] > widths[rows.min()] > 0
+    cols = np.where(m[rows.max()])[0]
+    assert abs((cols.min() + cols.max()) / 2 - K[0, 2]) <= 1.0  # centred
+    # +-3 m at the bottom row on a flat road at 1.4 m
+    assert (cols.max() - cols.min()) / 2 == pytest.approx(3.0 * (rows.max() - hor) / 1.4, abs=1.5)
+
+
+def test_dpvo_crop_rows():
+    assert dpvo_crop_rows(544, 0.0, 0.0) == (0, 544)
+    top, bot = dpvo_crop_rows(544, 0.3, 0.08)
+    assert top == 163 and (bot - top) % 16 == 0 and bot <= 544 * 0.92
 
 
 def test_ecef_course_north_and_east():

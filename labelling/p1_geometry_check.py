@@ -35,7 +35,7 @@ from p1_metrics import (  # noqa: F401  (re-exported for tests / downstream code
     bottom_band_static_profile,
     circular_mean_deg,
     detect_step_anomalies,
-    dpvo_crop_height,
+    dpvo_crop_rows,
     ecef_course_fn,
     estimate_gps_time_offset,
     evaluate_geometry_gates,
@@ -47,6 +47,7 @@ from p1_metrics import (  # noqa: F401  (re-exported for tests / downstream code
     ground_height_from_points,
     height_stability,
     plane_horizon_row,
+    road_roi_mask,
     triangulate_correspondences,
     wrap_deg,
 )
@@ -136,8 +137,8 @@ def resolve_dpvo_weights(weights_path: str) -> str:
     raise FileNotFoundError(f"DPVO weights not found at {weights_path}.")
 
 
-def run_dpvo(frames_bgr, K_virtual: np.ndarray, weights_path: str, h_crop: int):
-    """DPVO on the top ``h_crop`` rows (cropping the bottom keeps cx, cy, f unchanged)."""
+def run_dpvo(frames_bgr, K_virtual: np.ndarray, weights_path: str, row_top: int, row_bottom: int):
+    """DPVO on rows [row_top, row_bottom). Cropping the bottom keeps K; cropping the top shifts cy."""
     from dpvo.config import cfg
     from dpvo.dpvo import DPVO
     from scipy.spatial.transform import Rotation
@@ -145,13 +146,13 @@ def run_dpvo(frames_bgr, K_virtual: np.ndarray, weights_path: str, h_crop: int):
     resolved_weights = resolve_dpvo_weights(weights_path)
     cfg.merge_from_list(["BUFFER_SIZE", 2048, "PATCHES_PER_FRAME", 80])
     w = frames_bgr[0].shape[1]
-    slam = DPVO(cfg, resolved_weights, ht=h_crop, wd=w, viz=False)
+    slam = DPVO(cfg, resolved_weights, ht=row_bottom - row_top, wd=w, viz=False)
     intrinsics = torch.tensor(
-        [K_virtual[0, 0], K_virtual[1, 1], K_virtual[0, 2], K_virtual[1, 2]], dtype=torch.float32, device="cuda"
+        [K_virtual[0, 0], K_virtual[1, 1], K_virtual[0, 2], K_virtual[1, 2] - row_top], dtype=torch.float32, device="cuda"
     )
     with torch.no_grad():
         for t, bgr in enumerate(frames_bgr):
-            rgb = cv2.cvtColor(np.ascontiguousarray(bgr[:h_crop]), cv2.COLOR_BGR2RGB)
+            rgb = cv2.cvtColor(np.ascontiguousarray(bgr[row_top:row_bottom]), cv2.COLOR_BGR2RGB)
             slam(t, torch.from_numpy(rgb).permute(2, 0, 1).cuda(), intrinsics)
         poses, tstamps = slam.terminate()
     del slam, intrinsics
@@ -298,9 +299,13 @@ def load_meteor_gps(fxml_zip: str, frame_idx: np.ndarray, ts_sec: np.ndarray) ->
 # --------------------------------------------------------------------------- #
 # Visual QA
 # --------------------------------------------------------------------------- #
-def save_horizon_montage(frames, tiles_info: list[dict], med_hor: float | None, h_crop: int, out_path: str) -> None:
+def save_horizon_montage(frames, tiles_info: list[dict], med_hor: float | None, h_crop: int, out_path: str,
+                         roi_mask: np.ndarray | None = None) -> None:
     """20 tiles. Yellow = clip-median plane horizon, green = this frame's plane horizon,
-    magenta dot = VO focus of expansion, red = DPVO bottom crop."""
+    magenta dot = VO focus of expansion, red = DPVO bottom crop, cyan = road sampling region."""
+    contours = []
+    if roi_mask is not None:
+        contours, _ = cv2.findContours(roi_mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not tiles_info:
         return
     chosen = [tiles_info[k] for k in np.linspace(0, len(tiles_info) - 1, min(20, len(tiles_info)), dtype=int)]
@@ -316,6 +321,8 @@ def save_horizon_montage(frames, tiles_info: list[dict], med_hor: float | None, 
         if info.get("foe_u") is not None and np.isfinite(info["foe_u"]):
             cv2.circle(tile, (int(round(info["foe_u"])), int(round(info["foe_v"]))), 6, (255, 0, 255), 2)
         cv2.line(tile, (0, h_crop), (W, h_crop), (0, 0, 255), 1)
+        if contours:
+            cv2.drawContours(tile, contours, -1, (255, 255, 0), 2)
         label = f"t={info['t']:.0f}s"
         if med_hor is not None:
             label += f" med={med_hor:.0f}px"
@@ -346,6 +353,8 @@ def main() -> None:
     parser.add_argument("--fps", type=float, default=15.0)
     parser.add_argument("--override-focal", type=float, default=None, help="Fixed source focal (px) for a focal sweep.")
     parser.add_argument("--crop-bottom-frac", type=float, default=None, help="Bottom band removed before DPVO (default 0.08 meteor, 0 bengaluru).")
+    parser.add_argument("--crop-top-frac", type=float, default=0.0, help="Top band (sky) removed before DPVO; cy is shifted accordingly.")
+    parser.add_argument("--no-gps-lag-correction", action="store_true", help="Never apply the estimated GPS time offset.")
     parser.add_argument("--height-baseline-m", type=float, default=2.0, help="Target baseline for VO triangulation.")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--tag", default="", help="Suffix for output file names.")
@@ -395,7 +404,7 @@ def main() -> None:
 
     # 2. Hood / static band diagnostic ----------------------------------------
     crop_bottom = args.crop_bottom_frac if args.crop_bottom_frac is not None else (0.08 if args.dataset == "meteor" else 0.0)
-    h_crop = dpvo_crop_height(H, crop_bottom)
+    row_top, h_crop = dpvo_crop_rows(H, args.crop_top_frac, crop_bottom)
     small = [cv2.cvtColor(cv2.resize(f, (W // 4, H // 4), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY) for f in frames[::3]]
     vm_small = cv2.resize(valid_mask.astype(np.uint8), (W // 4, H // 4), interpolation=cv2.INTER_NEAREST) > 0
     band_profile, std_img = bottom_band_static_profile(small, vm_small)
@@ -405,10 +414,10 @@ def main() -> None:
     cv2.imwrite(f"{prefix}_temporal_std.jpg", std_vis)
     del small, std_img, std_vis
     print(f"[{run_id}] {len(frames)} frames @ ~{args.fps:.0f} fps | black_border={black_frac:.2%} | "
-          f"DPVO rows 0..{h_crop} of {H} | bottom static profile {band_profile}")
+          f"DPVO rows {row_top}..{h_crop} of {H} | bottom static profile {band_profile}")
 
     # 3. DPVO --------------------------------------------------------------------
-    poses, _ = run_dpvo(frames, K_virtual, weights_path="external/weights/dpvo.pth", h_crop=h_crop)
+    poses, _ = run_dpvo(frames, K_virtual, weights_path="external/weights/dpvo.pth", row_top=row_top, row_bottom=h_crop)
     gc.collect()
     if len(poses) != len(frames):
         print(f"WARNING: DPVO returned {len(poses)} poses for {len(frames)} frames; truncating to the shorter.")
@@ -425,15 +434,19 @@ def main() -> None:
             track, gps_meta = load_meteor_gps(args.meta, frame_idx[:n], ts_sec[:n])
     else:
         print("WARNING: no GPS metadata -> VO scale cannot be validated; most gates will be NA.")
-    vo_eval, time_offset = {}, {}
+    vo_eval, time_offset, lag_applied = {}, {}, 0.0
     if track is not None:
+        time_offset = estimate_gps_time_offset(poses, ts_rel, track)
+        if time_offset.get("confident") and not args.no_gps_lag_correction and abs(time_offset["best_lag_s"]) >= 0.1:
+            lag_applied = float(time_offset["best_lag_s"])
+            track = track.shifted(lag_applied)
+            print(f"GPS time offset {lag_applied:+.2f} s applied (corr {time_offset['corr_at_zero']} -> {time_offset['corr_at_best']})")
         vo_eval = evaluate_vo_against_gps(
             poses, ts_rel, track,
             window_sec=qg["window_sec"], min_speed_mps=geo_g["min_window_speed_mps"],
             turn_threshold_deg=geo_g["turn_threshold_deg"], seg_track_tol_pct=geo_g["seg_track_tol_pct"],
             step_anomaly=step_anom,
         )
-        time_offset = estimate_gps_time_offset(poses, ts_rel, track)
     win_by_idx = {w["index"]: w for w in vo_eval.get("windows", [])}
 
     def window_scale_at(t: float) -> float | None:
@@ -463,10 +476,21 @@ def main() -> None:
     depth_model.resolution_level = 5
     K_t = torch.from_numpy(K_virtual).float().cuda().unsqueeze(0)
 
-    feat_mask = build_road_trapezoid_mask(H, W) & cv2.erode(valid_mask.astype(np.uint8), np.ones((15, 15), np.uint8)).astype(bool)
-    feat_mask[h_crop:] = False
-    trap_mask = build_road_trapezoid_mask(H, W) & valid_mask
-    trap_mask[h_crop:] = False
+    # Road region placed below the VO horizon (focus of expansion, scale-free, no UniDepth).
+    # Both cameras point upward (horizon ~row 380 of 544), so a fixed 0.62H..0.88H trapezoid
+    # reached above the horizon into trees/vehicles and broke the plane fits.
+    _, foe_v_pre = foe_points(poses, K_virtual, sample_indices, k=fps_i)
+    roi_horizon = float(np.nanmedian(foe_v_pre)) if np.isfinite(foe_v_pre).sum() >= 5 else None
+    if roi_horizon is not None and roi_horizon + 60.0 < h_crop:
+        road_mask = road_roi_mask(H, W, K_virtual, roi_horizon, bottom_row=h_crop)
+        roi_source = "foe_horizon"
+    else:
+        road_mask = build_road_trapezoid_mask(H, W)
+        road_mask[h_crop:] = False
+        roi_source = "fixed_trapezoid_fallback"
+    feat_mask = road_mask & cv2.erode(valid_mask.astype(np.uint8), np.ones((15, 15), np.uint8)).astype(bool)
+    trap_mask = road_mask & valid_mask
+    print(f"road ROI: {roi_source}, horizon row {roi_horizon}, {int(trap_mask.sum())} px")
     rng_sub = np.random.default_rng(args.seed)
 
     ud = {"t": [], "h": [], "normals": [], "clouds": [], "inlier": [], "zmed": []}
@@ -594,7 +618,7 @@ def main() -> None:
     med_foe = float(np.median(foe_rows)) if foe_rows else None
     hor_diff = round(abs(float(np.median(foe_diffs))), 1) if foe_diffs else None
 
-    save_horizon_montage(frames, [per_frame[i] for i in sample_indices], med_hor, h_crop, f"{prefix}_horizon_20frames.jpg")
+    save_horizon_montage(frames, [per_frame[i] for i in sample_indices], med_hor, h_crop, f"{prefix}_horizon_20frames.jpg", roi_mask=trap_mask)
 
     # 9. Report ----------------------------------------------------------------
     report = {
@@ -612,7 +636,11 @@ def main() -> None:
         "geocalib_focal_cv": cam_meta.get("focal_cv"),
         "black_border_fraction": round(black_frac, 4),
         "crop_bottom_frac": crop_bottom,
-        "dpvo_rows_used": h_crop,
+        "crop_top_frac": args.crop_top_frac,
+        "dpvo_rows_used": [row_top, h_crop],
+        "road_roi_source": roi_source,
+        "road_roi_horizon_row": _rnd(roi_horizon, 1),
+        "road_roi_pixels": int(trap_mask.sum()),
         "bottom_band_static_fraction": band_profile,
         "frames_sampled": n,
         "dpvo_step_anomaly_fraction": round(float(step_anom.mean()), 4) if len(step_anom) else None,
@@ -620,6 +648,7 @@ def main() -> None:
         "gps_source": track.source if track is not None else None,
         **gps_meta,
         "gps_time_offset": time_offset,
+        "gps_time_offset_applied_s": lag_applied,
         "gps_distance_m": vo_eval.get("total_gps_m"),
         "moving_gps_windows": vo_eval.get("moving_windows"),
         "scale_gps_median": scale_gps,
@@ -630,6 +659,8 @@ def main() -> None:
         "seg3s_err_median_pct": vo_eval.get("seg3s_err_median_pct"),
         "seg3s_err_p90_pct": vo_eval.get("seg3s_err_p90_pct"),
         "seg3s_err_loo_median_pct": vo_eval.get("seg3s_err_loo_median_pct"),
+        "seg3s_err_flank_median_pct": vo_eval.get("seg3s_err_flank_median_pct"),
+        "seg3s_err_flank_p90_pct": vo_eval.get("seg3s_err_flank_p90_pct"),
         "heading_err_median_deg": vo_eval.get("heading_err_median_deg"),
         "heading_err_max_deg": vo_eval.get("heading_err_max_deg"),
         "heading_windows_nonturn": vo_eval.get("heading_windows_nonturn"),
