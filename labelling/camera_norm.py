@@ -62,7 +62,7 @@ def estimate_geocalib_remap(
     # Run per-frame in small batches to measure focal consistency without OOM
     f_scalars = []
     cams_list = []
-    batch_size = 8
+    batch_size = 5
     for start in range(0, len(frames_bgr), batch_size):
         chunk = frames_bgr[start : start + batch_size]
         imgs = [torch.from_numpy(cv2.cvtColor(f, cv2.COLOR_BGR2RGB)).permute(2, 0, 1).float() / 255.0 for f in chunk]

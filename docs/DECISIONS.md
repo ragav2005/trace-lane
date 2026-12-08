@@ -13,3 +13,9 @@
 ## P1 Geometry Kill-Switch Fixes
 - **Virtual Camera HFOV (`90°` -> `70°`):** Native lenses are `75.0°` (Bengaluru Poco X3) and `~65°` (METEOR dashcam). Remapping into a `90°` canvas created `42.5%–53.5%` black borders that broke UniDepthV2 metric depth and optical-flow scale. Updated virtual camera to `960×544` at `70.0°` HFOV (`fx = fy = 685.51 px`), giving `0%` black padding on Bengaluru and `< 10%` on METEOR.
 - **Bengaluru GPS Reference:** Raw 20 Hz phone GPS Haversine sums accumulate position jitter; use integrated CSV `speed * dt` as primary ground-truth distance alongside 1 Hz Haversine distance.
+
+## P1 Geometry Plan C Fallback (Bengaluru First)
+- **Trigger:** Two failed scale attempts with uncalibrated optical-flow triangulation (`72.5%` error on Bengaluru, `88.8%` on METEOR).
+- **Scale Source (Plan C):** Derive metric scale from GPS per 10-second window (integrating CSV `speed * dt`, skipping windows with mean speed `< 2.0 m/s`). Validate DPVO scale stability by applying the single median GPS scale across all moving windows and requiring total & median window error `<= 10%`, cross-checked against 2-frame UniDepthV2 triangulation.
+- **Ground Plane & Precision:** Revert UniDepthV2 to `FP32` (BF16 shifted Bengaluru's horizon by `+33 px`), sample at 1 Hz (~60 frames) to stay well within 15 GB host RAM, use a fixed lower-center road trapezoid (`0.60H..0.88H` to avoid the bonnet), constrain RANSAC to `|ny| >= 0.90` and `0.8 <= h <= 2.2 m`, log per-frame failure reasons, and require `>= 80%` plane success rate.
+- **Isolation:** Pass Bengaluru (`calib.yaml`) completely before revisiting METEOR intrinsics and GPS.
