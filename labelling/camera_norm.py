@@ -53,40 +53,49 @@ def estimate_geocalib_remap(
     K_virtual: np.ndarray,
     out_size: tuple[int, int] = (960, 544),
     device: str = "cuda",
+    override_focal_px: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict]:
-    """Estimate intrinsics + simple_divisional distortion via GeoCalib across sampled frames."""
+    """Estimate joint clip intrinsics + simple_divisional distortion via GeoCalib."""
     from geocalib import GeoCalib
 
     model = GeoCalib(weights="distorted").to(device).eval()
 
-    # Run per-frame in small batches to measure focal consistency without OOM
+    # 1. Joint multi-frame calibration (shared_intrinsics=True) for stable clip camera contract
+    joint_subset = frames_bgr[: min(16, len(frames_bgr))]
+    imgs_joint = [
+        torch.from_numpy(cv2.cvtColor(f, cv2.COLOR_BGR2RGB)).permute(2, 0, 1).float() / 255.0
+        for f in joint_subset
+    ]
+    batch_joint = torch.stack(imgs_joint, dim=0).to(device)
+    with torch.no_grad():
+        res_joint = model.calibrate(batch_joint, camera_model="simple_divisional", shared_intrinsics=True)
+    cam_joint = res_joint["camera"][0]
+    if override_focal_px is not None:
+        cam_joint.f.data.fill_(float(override_focal_px))
+    joint_f = cam_joint.f.detach().cpu().tolist()
+    joint_c = cam_joint.c.detach().cpu().tolist()
+    joint_k1 = cam_joint.k1.detach().cpu().tolist() if hasattr(cam_joint, "k1") else None
+    del batch_joint, res_joint
+
+    # 2. Per-frame focal spread check across small batches (keeps host/GPU RAM low)
     f_scalars = []
-    cams_list = []
-    batch_size = 5
+    batch_size = 4
     for start in range(0, len(frames_bgr), batch_size):
         chunk = frames_bgr[start : start + batch_size]
         imgs = [torch.from_numpy(cv2.cvtColor(f, cv2.COLOR_BGR2RGB)).permute(2, 0, 1).float() / 255.0 for f in chunk]
         batch = torch.stack(imgs, dim=0).to(device)
         with torch.no_grad():
             res = model.calibrate(batch, camera_model="simple_divisional", shared_intrinsics=False)
-        cam = res["camera"]
-        f_vals = cam.f.detach().cpu().numpy().mean(axis=-1)
-        for idx, fv in enumerate(f_vals):
-            f_scalars.append(float(fv))
-            cams_list.append(cam[idx])
+        f_vals = res["camera"].f.detach().cpu().numpy().mean(axis=-1)
+        f_scalars.extend(float(fv) for fv in f_vals)
         del batch, res
 
     f_arr = np.array(f_scalars, dtype=np.float64)
     focal_mean = float(np.mean(f_arr))
     focal_cv_raw = float(np.std(f_arr) / max(focal_mean, 1e-6))
-
-    # Trimmed CV (middle 70% of frames) to ignore textureless/occluded outlier frames
     lo, hi = np.percentile(f_arr, [15, 85])
     f_trim = f_arr[(f_arr >= lo) & (f_arr <= hi)]
     focal_cv_trimmed = float(np.std(f_trim) / max(np.mean(f_trim), 1e-6)) if len(f_trim) >= 3 else focal_cv_raw
-
-    med_idx = int(np.argsort(f_arr)[len(f_arr) // 2])
-    cam_med = cams_list[med_idx]
 
     w_out, h_out = out_size
     u, v = np.meshgrid(np.arange(w_out, dtype=np.float64), np.arange(h_out, dtype=np.float64))
@@ -96,7 +105,7 @@ def estimate_geocalib_remap(
 
     rays_t = torch.from_numpy(rays).float().to(device)
     with torch.no_grad():
-        pts_2d, valid = _project_rays_with_geocalib_cam(cam_med, rays_t)
+        pts_2d, valid = _project_rays_with_geocalib_cam(cam_joint, rays_t)
 
     pts_2d_np = pts_2d.detach().cpu().numpy().reshape(h_out, w_out, 2)
     valid_np = valid.detach().cpu().numpy().reshape(h_out, w_out)
@@ -106,18 +115,17 @@ def estimate_geocalib_remap(
     map_y = pts_2d_np[..., 1].astype(np.float32)
 
     meta = {
-        "model": "geocalib_simple_divisional",
+        "model": "geocalib_simple_divisional_joint",
         "num_frames": len(frames_bgr),
+        "joint_focal": joint_f,
+        "joint_principal_point": joint_c,
+        "joint_k1": joint_k1,
         "focal_mean_px": round(focal_mean, 2),
-        "focal_median_px": round(float(np.median(f_arr)), 2),
-        "focal_cv_raw": round(focal_cv_raw, 4),
         "focal_cv": round(focal_cv_trimmed, 4),
-        "median_focal": cam_med.f.detach().cpu().tolist(),
-        "median_principal_point": cam_med.c.detach().cpu().tolist(),
-        "median_k1": cam_med.k1.detach().cpu().tolist() if hasattr(cam_med, "k1") else None,
+        "focal_cv_raw": round(focal_cv_raw, 4),
         "K_virtual": K_virtual.tolist(),
     }
-    del model, rays_t, cams_list
+    del model, rays_t, cam_joint
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
     return map_x, map_y, meta

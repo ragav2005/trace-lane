@@ -1,0 +1,649 @@
+"""Pure metric functions for the P1 geometry kill switch.
+
+Everything here depends only on numpy / cv2, so it is unit-tested on the laptop
+without a GPU, DPVO, UniDepthV2 or the raw data (see tests/test_p1_metrics.py).
+
+Conventions
+-----------
+* Camera frame: x right, y down, z forward (OpenCV).
+* Poses are T_wc (camera-to-world) 4x4 matrices; world = first camera frame.
+* Ground plane: n . X + d = 0 with n pointing up (n_y < 0); camera height = |d|.
+* Headings / courses are compass-style degrees (clockwise positive when seen
+  from above). In the camera-0 world frame that is atan2(x, z).
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Callable
+
+import cv2
+import numpy as np
+
+
+# --------------------------------------------------------------------------- #
+# Basic geometry
+# --------------------------------------------------------------------------- #
+def wrap_deg(angle_deg: float) -> float:
+    return (angle_deg + 180.0) % 360.0 - 180.0
+
+
+def circular_mean_deg(angles_deg: np.ndarray) -> float | None:
+    a = np.deg2rad(np.asarray(angles_deg, dtype=np.float64))
+    if a.size == 0:
+        return None
+    return math.degrees(math.atan2(float(np.mean(np.sin(a))), float(np.mean(np.cos(a)))))
+
+
+def triangulate_correspondences(
+    pts_a: np.ndarray,
+    pts_b: np.ndarray,
+    T_wc_a: np.ndarray,
+    T_wc_b: np.ndarray,
+    K: np.ndarray,
+) -> np.ndarray | None:
+    """Triangulate pixel correspondences into camera-a coordinates (pose units)."""
+    T_ba = np.linalg.inv(T_wc_b) @ T_wc_a
+    if np.linalg.norm(T_ba[:3, 3]) < 1e-6:
+        return None
+    P_a = K @ np.hstack([np.eye(3), np.zeros((3, 1))])
+    P_b = K @ T_ba[:3, :4]
+    pts_4d = cv2.triangulatePoints(P_a, P_b, np.asarray(pts_a, np.float64).T, np.asarray(pts_b, np.float64).T)
+    w = pts_4d[3]
+    valid = np.abs(w) > 1e-12
+    pts_3d = np.full((len(pts_a), 3), np.nan, dtype=np.float64)
+    pts_3d[valid] = (pts_4d[:3, valid] / w[valid]).T
+    return pts_3d
+
+
+def fit_ground_plane_ransac(
+    points_3d: np.ndarray,
+    n_iters: int = 300,
+    thresh: float = 0.15,
+    min_abs_ny: float = 0.88,
+    height_range: tuple[float, float] | None = None,
+    seed: int = 42,
+):
+    """RANSAC plane with an upward normal. Returns (normal, d, inlier_ratio) or (None, None, 0)."""
+    rng = np.random.default_rng(seed)
+    N = len(points_3d)
+    if N < 30:
+        return None, None, 0.0
+    best_inliers = None
+    best_count = 0
+    for _ in range(n_iters):
+        idx = rng.choice(N, size=3, replace=False)
+        p0, p1, p2 = points_3d[idx]
+        normal = np.cross(p1 - p0, p2 - p0)
+        norm = np.linalg.norm(normal)
+        if norm < 1e-9:
+            continue
+        normal /= norm
+        if normal[1] > 0:
+            normal = -normal
+        if abs(normal[1]) < min_abs_ny:
+            continue
+        d = -np.dot(normal, p0)
+        if height_range is not None and not (height_range[0] <= abs(d) <= height_range[1]):
+            continue
+        inliers = np.abs(points_3d @ normal + d) < thresh
+        cnt = int(inliers.sum())
+        if cnt > best_count:
+            best_count = cnt
+            best_inliers = inliers
+
+    if best_inliers is None or best_count < 20:
+        return None, None, 0.0
+    pts = points_3d[best_inliers]
+    centroid = pts.mean(axis=0)
+    _, _, vh = np.linalg.svd(pts - centroid, full_matrices=False)
+    normal = vh[-1]
+    if normal[1] > 0:
+        normal = -normal
+    if abs(normal[1]) < min_abs_ny:
+        return None, None, 0.0
+    d = -np.dot(normal, centroid)
+    if height_range is not None and not (height_range[0] <= abs(d) <= height_range[1]):
+        return None, None, 0.0
+    return normal, float(d), best_count / N
+
+
+def ground_height_from_points(
+    pts_metric: np.ndarray,
+    z_range: tuple[float, float] = (3.0, 40.0),
+    thresh_m: float = 0.12,
+    min_inlier_ratio: float = 0.30,
+    height_range: tuple[float, float] = (0.5, 3.5),
+) -> dict | None:
+    """Camera height from metric 3D road points (e.g. GPS-scaled VO triangulation)."""
+    p = pts_metric[np.all(np.isfinite(pts_metric), axis=1)]
+    p = p[(p[:, 2] >= z_range[0]) & (p[:, 2] <= z_range[1])]
+    if len(p) < 30:
+        return None
+    normal, d, ratio = fit_ground_plane_ransac(p, thresh=thresh_m, min_abs_ny=0.88, height_range=height_range)
+    if normal is None or ratio < min_inlier_ratio:
+        return None
+    return {"height_m": abs(d), "normal": normal, "inlier_ratio": ratio, "n_points": int(len(p))}
+
+
+def plane_horizon_row(normal: np.ndarray, K: np.ndarray, u: float | None = None) -> float:
+    """Image row of the plane's vanishing line at column u (default: principal point column)."""
+    fx, fy, cx, cy = K[0, 0], K[1, 1], K[0, 2], K[1, 2]
+    u = cx if u is None else u
+    nx, ny, nz = normal
+    return float(cy - fy * (nz + nx * (u - cx) / fx) / ny)
+
+
+def foe_points(
+    poses: np.ndarray,
+    K: np.ndarray,
+    idx_list: list[int],
+    k: int,
+    max_lateral_ratio: float = 0.3,
+    min_rel_norm: float = 0.2,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Focus of expansion (u, v) of the chord from frame i to i+k, in frame i's image.
+
+    The chord of a car's motion is parallel to the local road, so its vanishing
+    point lies on the road's horizon line. This is a scale-free horizon estimate
+    from VO alone, independent of UniDepthV2. NaN where invalid.
+    """
+    n = len(poses)
+    chords = []
+    for i in idx_list:
+        j = i + k
+        if j >= n:
+            chords.append(None)
+            continue
+        T = np.linalg.inv(poses[i]) @ poses[j]
+        chords.append(T[:3, 3].copy())
+    norms = np.array([np.linalg.norm(c) for c in chords if c is not None], dtype=np.float64)
+    ref = float(np.median(norms)) if norms.size else 0.0
+    us, vs = [], []
+    for c in chords:
+        if c is None or ref <= 0 or np.linalg.norm(c) < min_rel_norm * ref or c[2] <= 1e-12:
+            us.append(np.nan)
+            vs.append(np.nan)
+            continue
+        if abs(c[0] / c[2]) > max_lateral_ratio:
+            us.append(np.nan)
+            vs.append(np.nan)
+            continue
+        us.append(K[0, 2] + K[0, 0] * c[0] / c[2])
+        vs.append(K[1, 2] + K[1, 1] * c[1] / c[2])
+    return np.array(us, dtype=np.float64), np.array(vs, dtype=np.float64)
+
+
+def dpvo_crop_height(h_full: int, crop_bottom_frac: float, multiple: int = 16, max_frac: float = 0.4) -> int:
+    """Rows kept for DPVO after removing the bottom band, rounded down to a multiple of 16."""
+    frac = max(0.0, min(max_frac, float(crop_bottom_frac)))
+    h = int(math.floor(h_full * (1.0 - frac)))
+    h -= h % multiple
+    return max(multiple * 4, h)
+
+
+def bottom_band_static_profile(
+    gray_frames: list[np.ndarray],
+    valid_mask: np.ndarray | None = None,
+    std_thresh: float = 4.0,
+    bands: tuple[float, ...] = (0.0, 0.04, 0.08, 0.12, 0.16, 0.20),
+) -> tuple[dict, np.ndarray]:
+    """Fraction of temporally static valid pixels in bottom bands (hood / dashboard detector).
+
+    Returns ({"0-4%": frac, ...}, per-pixel temporal std image).
+    """
+    stack = np.stack([g.astype(np.float32) for g in gray_frames], axis=0)
+    std = stack.std(axis=0)
+    H = std.shape[0]
+    valid = np.ones_like(std, dtype=bool) if valid_mask is None else valid_mask.astype(bool)
+    static = (std < std_thresh) & valid
+    profile = {}
+    for lo, hi in zip(bands[:-1], bands[1:]):
+        r0, r1 = int(round(H * (1.0 - hi))), int(round(H * (1.0 - lo)))
+        n_valid = int(valid[r0:r1].sum())
+        profile[f"{int(lo * 100)}-{int(hi * 100)}%"] = round(float(static[r0:r1].sum()) / n_valid, 3) if n_valid else None
+    return profile, std
+
+
+# --------------------------------------------------------------------------- #
+# DPVO health
+# --------------------------------------------------------------------------- #
+def detect_step_anomalies(
+    poses: np.ndarray,
+    fps: float,
+    max_rot_rate_dps: float = 60.0,
+    jump_factor: float = 5.0,
+) -> np.ndarray:
+    """Boolean per step (len N-1): physically implausible rotation or translation jump.
+
+    A car does not rotate faster than ~60 deg/s; a step more than 5x the local
+    (+-1 s) median step is a VO teleport. Thresholds are deliberately loose so
+    that only genuine tracking breaks are flagged.
+    """
+    n = len(poses)
+    if n < 2:
+        return np.zeros(0, dtype=bool)
+    R_rel = np.einsum("nji,njk->nik", poses[:-1, :3, :3], poses[1:, :3, :3])
+    cos_a = np.clip((np.trace(R_rel, axis1=1, axis2=2) - 1.0) / 2.0, -1.0, 1.0)
+    rot_deg = np.degrees(np.arccos(cos_a))
+    rot_bad = rot_deg > max_rot_rate_dps / fps
+
+    steps = np.linalg.norm(np.diff(poses[:, :3, 3], axis=0), axis=1)
+    floor = 0.2 * float(np.median(steps)) + 1e-12
+    half = max(1, int(round(fps)))
+    jump_bad = np.zeros_like(rot_bad)
+    for s in range(len(steps)):
+        lo, hi = max(0, s - half), min(len(steps), s + half + 1)
+        neigh = np.concatenate([steps[lo:s], steps[s + 1 : hi]])
+        local = float(np.median(neigh)) if neigh.size else floor
+        jump_bad[s] = steps[s] > jump_factor * max(local, floor)
+    return rot_bad | jump_bad
+
+
+# --------------------------------------------------------------------------- #
+# GPS reference track
+# --------------------------------------------------------------------------- #
+@dataclass
+class GpsTrack:
+    """Cumulative GPS distance vs time (seconds relative to video start)."""
+
+    t: np.ndarray
+    cum_m: np.ndarray
+    course_fn: Callable[[float, float], float | None] | None = None
+    source: str = ""
+
+    def __post_init__(self):
+        t = np.asarray(self.t, dtype=np.float64)
+        c = np.asarray(self.cum_m, dtype=np.float64)
+        keep = np.concatenate([[True], np.diff(t) > 1e-9])
+        self.t, self.cum_m = t[keep], c[keep]
+
+    @property
+    def t_end(self) -> float:
+        return float(self.t[-1])
+
+    def covers(self, t0: float, t1: float, tol: float = 1e-6) -> bool:
+        return t0 >= self.t[0] - tol and t1 <= self.t[-1] + tol
+
+    def dist(self, t0: float, t1: float) -> float:
+        return float(np.interp(t1, self.t, self.cum_m) - np.interp(t0, self.t, self.cum_m))
+
+    def speed(self, t0: float, t1: float) -> float:
+        return self.dist(t0, t1) / max(t1 - t0, 1e-9)
+
+
+def gps_track_from_speed(t_rel: np.ndarray, speed_mps: np.ndarray, **kw) -> GpsTrack:
+    t_rel = np.asarray(t_rel, dtype=np.float64)
+    dt = np.clip(np.diff(t_rel), 0.0, 2.0)
+    seg = np.clip(np.asarray(speed_mps, dtype=np.float64)[:-1], 0.0, 40.0) * dt
+    return GpsTrack(t_rel, np.concatenate([[0.0], np.cumsum(seg)]), **kw)
+
+
+def gps_track_from_positions(t_rel: np.ndarray, xyz_m: np.ndarray, **kw) -> GpsTrack:
+    seg = np.linalg.norm(np.diff(np.asarray(xyz_m, dtype=np.float64), axis=0), axis=1)
+    return GpsTrack(np.asarray(t_rel, dtype=np.float64), np.concatenate([[0.0], np.cumsum(seg)]), **kw)
+
+
+def ecef_to_enu_rotation(p_ecef: np.ndarray) -> np.ndarray:
+    x, y, z = p_ecef
+    lon = math.atan2(y, x)
+    lat = math.atan2(z, math.hypot(x, y))  # geocentric latitude; < 0.2 deg error, fine for headings
+    return np.array(
+        [
+            [-math.sin(lon), math.cos(lon), 0.0],
+            [-math.sin(lat) * math.cos(lon), -math.sin(lat) * math.sin(lon), math.cos(lat)],
+            [math.cos(lat) * math.cos(lon), math.cos(lat) * math.sin(lon), math.sin(lat)],
+        ],
+        dtype=np.float64,
+    )
+
+
+def ecef_course_fn(t_rel: np.ndarray, xyz_ecef: np.ndarray, min_disp_m: float = 1.0):
+    t_rel = np.asarray(t_rel, dtype=np.float64)
+    xyz = np.asarray(xyz_ecef, dtype=np.float64)
+    R = ecef_to_enu_rotation(xyz[0])
+
+    def course(t0: float, t1: float) -> float | None:
+        if t0 < t_rel[0] - 1e-6 or t1 > t_rel[-1] + 1e-6:
+            return None
+        p0 = np.array([np.interp(t0, t_rel, xyz[:, k]) for k in range(3)])
+        p1 = np.array([np.interp(t1, t_rel, xyz[:, k]) for k in range(3)])
+        e, n, _ = R @ (p1 - p0)
+        if math.hypot(e, n) < min_disp_m:
+            return None
+        return math.degrees(math.atan2(e, n))
+
+    return course
+
+
+def vo_course_deg(poses: np.ndarray, ts_rel: np.ndarray, t0: float, t1: float, min_rel_disp: float = 1e-9) -> float | None:
+    """Course over ground of the VO trajectory between t0 and t1 (camera-0 world frame)."""
+    p0 = np.array([np.interp(t0, ts_rel, poses[:, k, 3]) for k in range(3)])
+    p1 = np.array([np.interp(t1, ts_rel, poses[:, k, 3]) for k in range(3)])
+    v = p1 - p0
+    if math.hypot(v[0], v[2]) < min_rel_disp:
+        return None
+    return math.degrees(math.atan2(v[0], v[2]))
+
+
+# --------------------------------------------------------------------------- #
+# VO vs GPS evaluation
+# --------------------------------------------------------------------------- #
+def evaluate_vo_against_gps(
+    poses: np.ndarray,
+    ts_rel: np.ndarray,
+    track: GpsTrack,
+    window_sec: float = 10.0,
+    min_speed_mps: float = 3.0,
+    turn_threshold_deg: float = 20.0,
+    course_span_sec: float = 2.0,
+    seg_sec: float = 3.0,
+    seg_step_sec: float = 1.0,
+    seg_track_tol_pct: float = 25.0,
+    step_anomaly: np.ndarray | None = None,
+) -> dict:
+    """Compare a DPVO trajectory to GPS.
+
+    Honest (non-circular) metrics:
+      * scale_gps_cv              -- spread of per-window GPS/VO scale (VO scale drift)
+      * window_err_median_pct     -- each window predicted with the clip-median scale
+      * window_err_loo_median_pct -- each window predicted with its neighbours' scale
+      * seg3s_err_median_pct      -- 3 s ego-footprint horizon, scaled by its window
+      * tracked_fraction          -- moving 3 s segments within tolerance and free of VO jumps
+      * heading_err_*             -- course change, VO vs GPS, non-turn windows
+      * yaw_slope                 -- regression of VO course change on GPS (focal check)
+    ``scaled_vo_piecewise_m`` is circular by construction and only kept for reference.
+    """
+    ts_rel = np.asarray(ts_rel, dtype=np.float64)
+    n = min(len(poses), len(ts_rel))
+    poses, ts_rel = poses[:n], ts_rel[:n]
+    vo_step = np.linalg.norm(np.diff(poses[:, :3, 3], axis=0), axis=1)
+    vo_cum = np.concatenate([[0.0], np.cumsum(vo_step)])
+
+    def vo_dist(t0: float, t1: float) -> float:
+        return float(np.interp(t1, ts_rel, vo_cum) - np.interp(t0, ts_rel, vo_cum))
+
+    t_end = min(float(ts_rel[-1]), track.t_end)
+    windows = []
+    n_win = int(math.ceil(t_end / window_sec)) if t_end > 0 else 0
+    for k in range(n_win):
+        w0, w1 = k * window_sec, min(t_end, (k + 1) * window_sec)
+        span = w1 - w0
+        if span < 5.0 or not track.covers(w0, w1):
+            continue
+        d_gps = track.dist(w0, w1)
+        d_vo = vo_dist(w0, w1)
+        mean_v = d_gps / span
+        if mean_v < min_speed_mps or d_vo <= 1e-9:
+            continue
+        cs = min(course_span_sec, span / 3.0)
+        gps_dyaw = vo_dyaw = None
+        if track.course_fn is not None:
+            g0, g1 = track.course_fn(w0, w0 + cs), track.course_fn(w1 - cs, w1)
+            if g0 is not None and g1 is not None:
+                gps_dyaw = wrap_deg(g1 - g0)
+        v0, v1 = vo_course_deg(poses, ts_rel, w0, w0 + cs), vo_course_deg(poses, ts_rel, w1 - cs, w1)
+        if v0 is not None and v1 is not None:
+            vo_dyaw = wrap_deg(v1 - v0)
+        is_turn = bool(gps_dyaw is not None and abs(gps_dyaw) > turn_threshold_deg)
+        heading_err = abs(wrap_deg(vo_dyaw - gps_dyaw)) if (gps_dyaw is not None and vo_dyaw is not None) else None
+        windows.append(
+            {
+                "index": k,
+                "window_s": [round(w0, 2), round(w1, 2)],
+                "gps_m": round(d_gps, 2),
+                "vo_units": round(d_vo, 6),
+                "mean_speed_mps": round(mean_v, 2),
+                "scale": d_gps / d_vo,
+                "vo_dyaw_deg": round(vo_dyaw, 2) if vo_dyaw is not None else None,
+                "gps_dyaw_deg": round(gps_dyaw, 2) if gps_dyaw is not None else None,
+                "is_turn_window": is_turn,
+                "heading_err_deg": round(heading_err, 2) if heading_err is not None else None,
+            }
+        )
+
+    out = {
+        "total_gps_m": round(track.dist(0.0, t_end), 2),
+        "evaluated_duration_s": round(t_end, 2),
+        "moving_windows": len(windows),
+        "scale_gps_median": None,
+        "scale_gps_cv": None,
+        "window_err_median_pct": None,
+        "window_err_loo_median_pct": None,
+        "heading_err_median_deg": None,
+        "heading_err_max_deg": None,
+        "heading_windows_nonturn": 0,
+        "yaw_slope": None,
+        "yaw_signal_deg": None,
+        "seg3s_count": 0,
+        "seg3s_err_median_pct": None,
+        "seg3s_err_p90_pct": None,
+        "seg3s_err_loo_median_pct": None,
+        "tracked_fraction": None,
+        "scaled_vo_piecewise_m_circular": None,
+        "windows": windows,
+    }
+    if not windows:
+        return out
+
+    s_vals = np.array([w["scale"] for w in windows], dtype=np.float64)
+    s_med = float(np.median(s_vals))
+    by_idx = {w["index"]: w for w in windows}
+    win_errs, loo_errs = [], []
+    for w in windows:
+        win_errs.append(abs(w["vo_units"] * s_med - w["gps_m"]) / w["gps_m"] * 100.0)
+        neigh = [by_idx[j]["scale"] for j in (w["index"] - 1, w["index"] + 1) if j in by_idx]
+        if neigh:
+            s_loo = float(np.mean(neigh))
+            w["err_loo_pct"] = round(abs(w["vo_units"] * s_loo - w["gps_m"]) / w["gps_m"] * 100.0, 2)
+            loo_errs.append(w["err_loo_pct"])
+    for w in windows:
+        w["scale"] = round(w["scale"], 6)
+
+    non_turn = [w["heading_err_deg"] for w in windows if w["heading_err_deg"] is not None and not w["is_turn_window"]]
+    pairs = [(w["gps_dyaw_deg"], w["vo_dyaw_deg"]) for w in windows if w["gps_dyaw_deg"] is not None and w["vo_dyaw_deg"] is not None]
+    if pairs:
+        g = np.array([p[0] for p in pairs])
+        v = np.array([p[1] for p in pairs])
+        out["yaw_signal_deg"] = round(float(np.abs(g).sum()), 2)
+        if float((g * g).sum()) > 1e-6:
+            out["yaw_slope"] = round(float((g * v).sum() / (g * g).sum()), 4)
+
+    # 3 s segments (the ego-footprint horizon)
+    seg_errs, seg_loo, tracked = [], [], []
+    seg_records = []
+    t0 = 0.0
+    while t0 + seg_sec <= t_end + 1e-9:
+        t1 = t0 + seg_sec
+        if track.covers(t0, t1):
+            d_gps = track.dist(t0, t1)
+            if d_gps / seg_sec >= min_speed_mps:
+                k = int(((t0 + t1) / 2.0) // window_sec)
+                scale = by_idx[k]["scale"] if k in by_idx else s_med
+                err = abs(vo_dist(t0, t1) * scale - d_gps) / d_gps * 100.0
+                seg_errs.append(err)
+                neigh = [by_idx[j]["scale"] for j in (k - 1, k + 1) if j in by_idx]
+                if neigh:
+                    seg_loo.append(abs(vo_dist(t0, t1) * float(np.mean(neigh)) - d_gps) / d_gps * 100.0)
+                jump = False
+                if step_anomaly is not None and len(step_anomaly):
+                    m = (ts_rel[:-1] >= t0) & (ts_rel[:-1] < t1)
+                    jump = bool(np.any(step_anomaly[: len(m)][m[: len(step_anomaly)]]))
+                ok = (err <= seg_track_tol_pct) and not jump
+                tracked.append(ok)
+                seg_records.append({"t": [round(t0, 1), round(t1, 1)], "err_pct": round(err, 2), "vo_jump": jump})
+        t0 += seg_step_sec
+
+    step_scales = np.array([by_idx[int(t // window_sec)]["scale"] if int(t // window_sec) in by_idx else s_med for t in ts_rel[:-1]])
+
+    out.update(
+        {
+            "scale_gps_median": round(s_med, 6),
+            "scale_gps_cv": round(float(np.std(s_vals) / max(np.mean(s_vals), 1e-12)), 4),
+            "window_err_median_pct": round(float(np.median(win_errs)), 2),
+            "window_err_loo_median_pct": round(float(np.median(loo_errs)), 2) if loo_errs else None,
+            "heading_err_median_deg": round(float(np.median(non_turn)), 2) if non_turn else None,
+            "heading_err_max_deg": round(float(np.max(non_turn)), 2) if non_turn else None,
+            "heading_windows_nonturn": len(non_turn),
+            "seg3s_count": len(seg_errs),
+            "seg3s_err_median_pct": round(float(np.median(seg_errs)), 2) if seg_errs else None,
+            "seg3s_err_p90_pct": round(float(np.percentile(seg_errs, 90)), 2) if seg_errs else None,
+            "seg3s_err_loo_median_pct": round(float(np.median(seg_loo)), 2) if seg_loo else None,
+            "tracked_fraction": round(float(np.mean(tracked)), 4) if tracked else None,
+            "scaled_vo_piecewise_m_circular": round(float(np.sum(vo_step * step_scales)), 2),
+            "segments_3s": seg_records,
+        }
+    )
+    return out
+
+
+def estimate_gps_time_offset(
+    poses: np.ndarray,
+    ts_rel: np.ndarray,
+    track: GpsTrack,
+    lags_s: np.ndarray | None = None,
+    bin_s: float = 1.0,
+) -> dict:
+    """Lag (s) maximising the correlation of VO and GPS speed profiles (scale-free diagnostic).
+
+    Positive lag means GPS lags the video: GPS(t + lag) matches VO(t).
+    """
+    lags_s = np.arange(-3.0, 3.01, 0.25) if lags_s is None else lags_s
+    n = min(len(poses), len(ts_rel))
+    vo_cum = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(poses[:n, :3, 3], axis=0), axis=1))])
+    t_end = min(float(ts_rel[n - 1]), track.t_end)
+    edges = np.arange(0.0, t_end - bin_s + 1e-9, bin_s)
+    if len(edges) < 8:
+        return {"best_lag_s": None, "corr_at_best": None, "corr_at_zero": None}
+    vo_v = np.interp(edges + bin_s, ts_rel[:n], vo_cum) - np.interp(edges, ts_rel[:n], vo_cum)
+    best = (None, -2.0)
+    corr0 = None
+    for lag in lags_s:
+        a, b = edges + lag, edges + lag + bin_s
+        ok = (a >= track.t[0]) & (b <= track.t_end)
+        if ok.sum() < 8:
+            continue
+        g = np.interp(b[ok], track.t, track.cum_m) - np.interp(a[ok], track.t, track.cum_m)
+        v = vo_v[ok]
+        if np.std(g) < 1e-9 or np.std(v) < 1e-12:
+            continue
+        c = float(np.corrcoef(v, g)[0, 1])
+        if abs(lag) < 1e-9:
+            corr0 = c
+        if c > best[1]:
+            best = (float(lag), c)
+    return {
+        "best_lag_s": best[0],
+        "corr_at_best": round(best[1], 4) if best[0] is not None else None,
+        "corr_at_zero": round(corr0, 4) if corr0 is not None else None,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Camera-height stability
+# --------------------------------------------------------------------------- #
+def height_stability(times_s: list[float], heights_m: list[float], window_sec: float = 10.0, trim_m: float = 0.25) -> dict:
+    """Stats for per-frame camera heights. ``times_s`` must be aligned 1:1 with ``heights_m``."""
+    t = np.asarray(times_s, dtype=np.float64)
+    h = np.asarray(heights_m, dtype=np.float64)
+    assert t.shape == h.shape, "times and heights must be aligned"
+    if h.size == 0:
+        return {"n": 0, "median_m": None, "mean_m": None, "std_m": None, "trimmed_std_m": None,
+                "half_clip_diff_m": None, "rolling_10s_std_m": None, "rolling_10s_medians_m": []}
+    order = np.argsort(t)
+    t, h = t[order], h[order]
+    med = float(np.median(h))
+    trim = h[np.abs(h - med) <= trim_m]
+    trim = trim if trim.size >= 3 else h
+    half = None
+    if h.size >= 6:
+        mid = h.size // 2
+        half = round(abs(float(np.median(h[:mid])) - float(np.median(h[mid:]))), 3)
+    meds = []
+    for b in np.unique((t // window_sec).astype(int)):
+        sel = h[(t // window_sec).astype(int) == b]
+        if sel.size >= 2:
+            meds.append(float(np.median(sel)))
+    return {
+        "n": int(h.size),
+        "median_m": round(med, 3),
+        "mean_m": round(float(np.mean(h)), 3),
+        "std_m": round(float(np.std(h)), 3),
+        "trimmed_std_m": round(float(np.std(trim)), 3),
+        "half_clip_diff_m": half,
+        "rolling_10s_std_m": round(float(np.std(meds)), 3) if len(meds) >= 2 else None,
+        "rolling_10s_medians_m": [round(m, 3) for m in meds],
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Gate evaluation
+# --------------------------------------------------------------------------- #
+def _check(value, threshold, op: str, note: str = "") -> dict:
+    if value is None or threshold is None:
+        status = "na"
+    elif op == "<=":
+        status = "pass" if value <= threshold else "fail"
+    elif op == ">=":
+        status = "pass" if value >= threshold else "fail"
+    else:
+        raise ValueError(op)
+    d = {"value": value, "op": op, "threshold": threshold, "status": status}
+    if note:
+        d["note"] = note
+    return d
+
+
+def evaluate_geometry_gates(r: dict, g: dict) -> dict:
+    """Pass/fail for every P1 geometry check. ``r`` is the report, ``g`` the geometry gate block."""
+    c = {}
+    c["black_border_fraction"] = _check(r.get("black_border_fraction"), g["max_black_border_fraction"], "<=")
+    c["moving_gps_windows"] = _check(r.get("moving_gps_windows"), g["min_moving_windows"], ">=",
+                                     "enough GPS evidence to judge VO")
+    c["dpvo_tracked_fraction"] = _check(r.get("dpvo_tracked_fraction"), g["min_dpvo_tracked_fraction"], ">=",
+                                        f"moving 3 s segments within {g['seg_track_tol_pct']}% of GPS and free of VO jumps")
+    c["scale_gps_window_cv"] = _check(r.get("scale_gps_window_cv"), g["max_scale_window_cv"], "<=")
+    pct = 100.0 * g["max_vo_gps_scale_error"]
+    c["gps_window_err_median_pct"] = _check(r.get("gps_window_err_median_pct"), pct, "<=")
+    c["seg3s_err_median_pct"] = _check(r.get("seg3s_err_median_pct"), pct, "<=", "3 s ego-footprint horizon")
+    c["heading_err_median_deg"] = _check(r.get("heading_err_median_deg"), g["max_nonturn_heading_err_median_deg"], "<=")
+    c["heading_err_max_deg"] = _check(r.get("heading_err_max_deg"), g["max_nonturn_heading_err_max_deg"], "<=")
+    slope = r.get("yaw_slope")
+    signal = r.get("yaw_signal_deg") or 0.0
+    slope_err = round(abs(slope - 1.0), 4) if (slope is not None and signal >= g["min_yaw_signal_deg"]) else None
+    c["yaw_slope_abs_err"] = _check(slope_err, g["max_yaw_slope_err"], "<=",
+                                    f"NA unless GPS course change sums to >= {g['min_yaw_signal_deg']} deg")
+    c["plane_success_rate"] = _check(r.get("plane_success_rate"), g["min_plane_success_rate"], ">=")
+    h = r.get("cam_height_m")
+    c["cam_height_min"] = _check(h, g["min_cam_height_m"], ">=")
+    c["cam_height_max"] = _check(h, g["max_cam_height_m"], "<=")
+    c["cam_height_frame_trimmed_std_m"] = _check(r.get("cam_height_trimmed_std_m"), g["max_cam_height_frame_trimmed_std_m"], "<=")
+    c["cam_height_half_clip_diff_m"] = _check(r.get("cam_height_half_clip_diff_m"), g["max_cam_height_half_clip_diff_m"], "<=")
+    c["cam_height_rolling_10s_std_m"] = _check(r.get("cam_height_rolling_10s_std_m"), g["max_cam_height_std_m"], "<=")
+    c["height_source_disagreement"] = _check(r.get("height_unidepth_vs_vo_gps_rel_diff"), g["max_height_source_disagreement"], "<=",
+                                             "UniDepth vs GPS-scaled VO triangulation; NA if UniDepth scale implausible")
+    c["unidepth_vs_gps_scale_rel_diff"] = _check(r.get("scale_unidepth_vs_gps_rel_diff"), g["max_unidepth_gps_scale_diff"], "<=",
+                                                 "NA if UniDepth scale implausible")
+    c["horizon_foe_vs_plane_px"] = _check(r.get("horizon_foe_vs_plane_px"), g["max_horizon_error_px"], "<=",
+                                          "VO focus of expansion vs UniDepth ground-plane horizon")
+    c["geocalib_focal_cv"] = _check(r.get("geocalib_focal_cv"), g["max_geocalib_focal_cv"], "<=", "GeoCalib datasets only")
+
+    statuses = [v["status"] for v in c.values()]
+    failed = [k for k, v in c.items() if v["status"] == "fail"]
+    na = [k for k, v in c.items() if v["status"] == "na"]
+    required = g.get("required_checks", [])
+    missing_required = [k for k in required if c.get(k, {}).get("status") != "pass"]
+    overall = "PASS" if (not failed and not missing_required) else "FAIL"
+    return {
+        "overall": overall,
+        "failed": failed,
+        "not_evaluated": na,
+        "required_not_passed": missing_required,
+        "n_pass": statuses.count("pass"),
+        "checks": c,
+        "manual_checks": [
+            "Open <dataset>_horizon_20frames.jpg: the yellow (median plane) line must sit within +-15 px "
+            "of the visible horizon / road vanishing point on the 20 tiles.",
+            "Open <dataset>_temporal_std.jpg: the DPVO crop line must lie above any static hood/dashboard band.",
+        ],
+    }

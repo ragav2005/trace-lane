@@ -6,8 +6,8 @@ project:
 virtual_camera:
   width: 960
   height: 544
-  hfov_deg: 70.0
-  focal_px: 685.51
+  hfov_deg: 60.0
+  focal_px: 831.38
   cx: 480.0
   cy: 272.0
 deployment:
@@ -35,6 +35,40 @@ p1_kill_switches:
     max_horizon_error_px: 15.0
     max_geocalib_focal_cv: 0.03
     max_eis_bonnet_jitter_px: 3.0
+    # --- P1 Test 1 evaluation (labelling/p1_metrics.py::evaluate_geometry_gates) ---
+    # max_vo_gps_scale_error (0.1) applies to the median 10 s window error and the median
+    # 3 s segment error (the ego-footprint horizon). max_cam_height_std_m (0.1) applies to
+    # the spread of rolling 10 s median heights (downstream uses a rolling/clip median).
+    max_black_border_fraction: 0.01
+    min_window_speed_mps: 3.0
+    min_moving_windows: 3
+    seg_track_tol_pct: 25.0            # a moving 3 s segment counts as "tracked" within this
+    max_scale_window_cv: 0.20
+    turn_threshold_deg: 20.0
+    max_nonturn_heading_err_median_deg: 3.0
+    max_nonturn_heading_err_max_deg: 5.0
+    min_yaw_signal_deg: 30.0           # yaw-slope gate needs this much GPS course change
+    max_yaw_slope_err: 0.10            # |VO/GPS course-change slope - 1| (focal check)
+    min_plane_success_rate: 0.8
+    max_cam_height_frame_trimmed_std_m: 0.15
+    max_cam_height_half_clip_diff_m: 0.10
+    max_height_source_disagreement: 0.10
+    max_unidepth_gps_scale_diff: 0.15
+    required_checks:                   # must be PASS (not NA) for the overall gate
+      - black_border_fraction
+      - moving_gps_windows
+      - dpvo_tracked_fraction
+      - scale_gps_window_cv
+      - gps_window_err_median_pct
+      - seg3s_err_median_pct
+      - heading_err_median_deg
+      - heading_err_max_deg
+      - plane_success_rate
+      - cam_height_min
+      - cam_height_max
+      - cam_height_rolling_10s_std_m
+      - cam_height_half_clip_diff_m
+      - horizon_foe_vs_plane_px
   labels:
     min_ego_on_road_out_of_100: 90
     max_ego_on_obstacle_out_of_100: 3
