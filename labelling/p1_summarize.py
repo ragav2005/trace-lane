@@ -4,6 +4,8 @@ import sys
 
 COLS = [
     ("run", lambda r, p: p.split("/")[-1].replace("_p1_geometry_report.json", "")),
+    ("pose", lambda r, p: {"dpvo": "DPVO", "mast3r_slam": "MASt3R"}.get(r.get("pose_source"), "DPVO")),
+    ("fwd", lambda r, p: r.get("pose_forward_fraction")),
     ("f_src", lambda r, p: r.get("source_focal_px")),
     ("f_impl", lambda r, p: r.get("implied_source_focal_px")),
     ("yawSlope", lambda r, p: r.get("yaw_slope")),

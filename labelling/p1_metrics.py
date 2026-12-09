@@ -272,6 +272,101 @@ def bottom_band_static_profile(
 
 
 # --------------------------------------------------------------------------- #
+# External SLAM trajectories (MASt3R-SLAM keyframes, TUM format)
+# --------------------------------------------------------------------------- #
+def quat_to_matrix(q_xyzw: np.ndarray) -> np.ndarray:
+    x, y, z, w = np.asarray(q_xyzw, dtype=np.float64) / np.linalg.norm(q_xyzw)
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]
+    )
+
+
+def matrix_to_quat(R: np.ndarray) -> np.ndarray:
+    """Rotation matrix -> unit quaternion (x, y, z, w), w >= 0."""
+    m = R
+    t = np.trace(m)
+    if t > 0:
+        s = math.sqrt(t + 1.0) * 2
+        q = [(m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s, 0.25 * s]
+    elif m[0, 0] > m[1, 1] and m[0, 0] > m[2, 2]:
+        s = math.sqrt(1.0 + m[0, 0] - m[1, 1] - m[2, 2]) * 2
+        q = [0.25 * s, (m[0, 1] + m[1, 0]) / s, (m[0, 2] + m[2, 0]) / s, (m[2, 1] - m[1, 2]) / s]
+    elif m[1, 1] > m[2, 2]:
+        s = math.sqrt(1.0 + m[1, 1] - m[0, 0] - m[2, 2]) * 2
+        q = [(m[0, 1] + m[1, 0]) / s, 0.25 * s, (m[1, 2] + m[2, 1]) / s, (m[0, 2] - m[2, 0]) / s]
+    else:
+        s = math.sqrt(1.0 + m[2, 2] - m[0, 0] - m[1, 1]) * 2
+        q = [(m[0, 2] + m[2, 0]) / s, (m[1, 2] + m[2, 1]) / s, 0.25 * s, (m[1, 0] - m[0, 1]) / s]
+    q = np.array(q, dtype=np.float64)
+    q /= np.linalg.norm(q)
+    return q if q[3] >= 0 else -q
+
+
+def _slerp(q0: np.ndarray, q1: np.ndarray, a: float) -> np.ndarray:
+    d = float(np.dot(q0, q1))
+    if d < 0:
+        q1, d = -q1, -d
+    if d > 0.9995:
+        q = q0 + a * (q1 - q0)
+        return q / np.linalg.norm(q)
+    th = math.acos(min(1.0, d))
+    return (math.sin((1 - a) * th) * q0 + math.sin(a * th) * q1) / math.sin(th)
+
+
+def load_tum_trajectory(path: str) -> tuple[np.ndarray, np.ndarray]:
+    """TUM lines 't tx ty tz qx qy qz qw' -> (t, 4x4 matrices as written)."""
+    rows = [list(map(float, ln.split())) for ln in open(path, encoding="utf-8") if ln.strip() and not ln.startswith("#")]
+    arr = np.array(rows, dtype=np.float64)
+    T = np.tile(np.eye(4), (len(arr), 1, 1))
+    for k, r in enumerate(arr):
+        T[k, :3, :3] = quat_to_matrix(r[4:8])
+        T[k, :3, 3] = r[1:4]
+    order = np.argsort(arr[:, 0])
+    return arr[order, 0], T[order]
+
+
+def interpolate_keyframe_poses(kf_index: np.ndarray, kf_T: np.ndarray, n_frames: int) -> np.ndarray:
+    """Poses for frames 0..n-1 from keyframes at (float) frame indices: slerp rotation, lerp translation.
+
+    Frames before the first / after the last keyframe are held constant (reported separately).
+    """
+    kf_index = np.asarray(kf_index, dtype=np.float64)
+    qs = [matrix_to_quat(T[:3, :3]) for T in kf_T]
+    out = np.tile(np.eye(4), (n_frames, 1, 1))
+    for f in range(n_frames):
+        j = int(np.searchsorted(kf_index, f, side="right"))
+        if j == 0:
+            out[f] = kf_T[0]
+            continue
+        if j >= len(kf_index):
+            out[f] = kf_T[-1]
+            continue
+        i0, i1 = j - 1, j
+        a = (f - kf_index[i0]) / max(kf_index[i1] - kf_index[i0], 1e-9)
+        out[f, :3, :3] = quat_to_matrix(_slerp(qs[i0], qs[i1], a))
+        out[f, :3, 3] = (1 - a) * kf_T[i0, :3, 3] + a * kf_T[i1, :3, 3]
+    return out
+
+
+def forward_motion_fraction(poses: np.ndarray, k: int) -> float | None:
+    """Fraction of k-frame chords (expressed in the start camera) that point forward (+z).
+
+    A car moves forward, so for correctly interpreted camera-to-world OpenCV poses this is ~1;
+    ~0 means the poses are world-to-camera (or the z axis is flipped).
+    """
+    zs = []
+    for i in range(0, len(poses) - k, max(1, k // 2)):
+        c = (np.linalg.inv(poses[i]) @ poses[i + k])[:3, 3]
+        if np.linalg.norm(c) > 1e-9:
+            zs.append(c[2] / np.linalg.norm(c))
+    return float(np.mean(np.array(zs) > 0.5)) if zs else None
+
+
+# --------------------------------------------------------------------------- #
 # DPVO health
 # --------------------------------------------------------------------------- #
 def detect_step_anomalies(

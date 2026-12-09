@@ -42,7 +42,10 @@ from p1_metrics import (  # noqa: F401  (re-exported for tests / downstream code
     evaluate_vo_against_gps,
     fit_ground_plane_ransac,
     foe_points,
+    forward_motion_fraction,
     gps_track_from_positions,
+    interpolate_keyframe_poses,
+    load_tum_trajectory,
     gps_track_from_speed,
     ground_height_from_points,
     height_along_normal,
@@ -173,6 +176,61 @@ def run_dpvo(frames_bgr, K_virtual: np.ndarray, weights_path: str, row_top: int,
     mats = np.stack(mats, axis=0)
     mats = np.einsum("ij,njk->nik", np.linalg.inv(mats[0]), mats)
     return mats, tstamps
+
+
+# --------------------------------------------------------------------------- #
+# External SLAM (MASt3R-SLAM) hand-off
+# --------------------------------------------------------------------------- #
+# MASt3R-SLAM's image-folder loader stamps frame k as k / 30.0 regardless of the real rate
+# (mast3r_slam/dataloader.py RGBFiles), so keyframe frame index = round(t * 30).
+MAST3R_FOLDER_TS_FPS = 30.0
+
+
+def export_frames_for_slam(out_dir, frames, K_virtual, row_top, row_bottom, ts_rel, frame_idx, args) -> None:
+    """Virtual-camera frames (same rows DPVO sees) as PNGs + MASt3R-SLAM intrinsics yaml + timing."""
+    img_dir = os.path.join(out_dir, "images")
+    os.makedirs(img_dir, exist_ok=True)
+    for k, f in enumerate(frames):
+        cv2.imwrite(os.path.join(img_dir, f"{k:06d}.png"), f[row_top:row_bottom])
+    h = row_bottom - row_top
+    with open(os.path.join(out_dir, "intrinsics.yaml"), "w", encoding="utf-8") as fh:
+        fh.write(f"width: {frames[0].shape[1]}\nheight: {h}\n")
+        fh.write(f"calibration: [{K_virtual[0, 0]:.4f}, {K_virtual[1, 1]:.4f}, {K_virtual[0, 2]:.4f}, {K_virtual[1, 2] - row_top:.4f}]\n")
+    with open(os.path.join(out_dir, "frames.json"), "w", encoding="utf-8") as fh:
+        json.dump({"n_frames": len(frames), "fps": args.fps, "rows": [row_top, row_bottom], "video": args.video,
+                   "override_focal": args.override_focal, "ts_rel": [round(float(t), 4) for t in ts_rel],
+                   "frame_idx": [int(i) for i in frame_idx]}, fh)
+    print(f"Exported {len(frames)} frames ({frames[0].shape[1]}x{h}) to {img_dir}")
+
+
+def load_external_poses(path: str, n_frames: int, fps: float) -> tuple[np.ndarray, dict]:
+    """Keyframe TUM trajectory -> per-frame camera-to-world poses (convention checked from the data)."""
+    t_kf, T_kf = load_tum_trajectory(path)
+    kf_idx = t_kf * MAST3R_FOLDER_TS_FPS
+    if kf_idx.max() > n_frames - 1 + 0.5:
+        raise ValueError(f"{path}: keyframe index {kf_idx.max():.1f} beyond {n_frames} frames (subsample != 1?)")
+    k = max(1, round(fps))
+    as_written = interpolate_keyframe_poses(kf_idx, T_kf, n_frames)
+    inverted = np.linalg.inv(as_written)
+    fwd_a, fwd_b = forward_motion_fraction(as_written, k), forward_motion_fraction(inverted, k)
+    use_inv = (fwd_b or 0.0) > (fwd_a or 0.0)
+    poses = inverted if use_inv else as_written
+    fwd = fwd_b if use_inv else fwd_a
+    if fwd is None or fwd < 0.6:
+        print(f"WARNING: neither pose interpretation moves mostly forward (T_wc {fwd_a}, inverse {fwd_b}).")
+    poses = np.einsum("ij,njk->nik", np.linalg.inv(poses[0]), poses)
+    covered = (np.arange(n_frames) >= kf_idx.min()) & (np.arange(n_frames) <= kf_idx.max())
+    meta = {
+        "pose_source": "mast3r_slam",
+        "pose_file": path,
+        "pose_keyframes": int(len(t_kf)),
+        "pose_keyframe_gap_frames_median": _rnd(np.median(np.diff(kf_idx)), 2) if len(kf_idx) > 1 else None,
+        "pose_frame_coverage": _rnd(covered.mean()),
+        "pose_convention": "inverse_of_file (file is T_cw)" if use_inv else "as_file (T_wc)",
+        "pose_forward_fraction": _rnd(fwd),
+        "pose_forward_fraction_alt": _rnd(fwd_a if use_inv else fwd_b),
+    }
+    return poses, meta
 
 
 # --------------------------------------------------------------------------- #
@@ -371,6 +429,10 @@ def main() -> None:
     parser.add_argument("--max-sec", type=float, default=60.0)
     parser.add_argument("--fps", type=float, default=15.0)
     parser.add_argument("--override-focal", type=float, default=None, help="Fixed source focal (px) for a focal sweep.")
+    parser.add_argument("--calib", choices=["yaml", "geocalib"], default="yaml",
+                        help="Bengaluru only: calib.yaml (default) or GeoCalib self-calibration (METEOR always uses GeoCalib).")
+    parser.add_argument("--export-frames", default="", help="Write the virtual-camera PNGs + intrinsics for an external SLAM, then exit.")
+    parser.add_argument("--pose-file", default="", help="Use this TUM trajectory (MASt3R-SLAM on --export-frames output) instead of DPVO.")
     parser.add_argument("--crop-bottom-frac", type=float, default=None, help="Bottom band removed before DPVO (default 0.08 meteor, 0 bengaluru).")
     parser.add_argument("--crop-top-frac", type=float, default=0.0, help="Top band (sky) removed before DPVO; cy is shifted accordingly.")
     parser.add_argument("--no-gps-lag-correction", action="store_true", help="Never apply the estimated GPS time offset.")
@@ -395,11 +457,16 @@ def main() -> None:
     assert abs(K_virtual[0, 0] - vc["focal_px"]) < 0.05, "gates.yaml focal_px inconsistent with hfov_deg"
 
     # 1. Camera normalisation --------------------------------------------------
-    if args.dataset == "bengaluru":
+    if args.dataset == "bengaluru" and args.calib == "yaml":
         K_src = np.array([[1250.6, 0.0, 978.4], [0.0, 1254.8, 562.1], [0.0, 0.0, 1.0]], dtype=np.float64)
         dist = np.array([0.0936, -0.5403, 7.2525e-04, 0.0084, 0.7632], dtype=np.float64)
+        if args.override_focal:
+            # e.g. phone EIS crops/zooms the stream: scale fx, fy together, keep cx, cy and distortion
+            K_src[1, 1] *= args.override_focal / K_src[0, 0]
+            K_src[0, 0] = args.override_focal
         map_x, map_y = build_pinhole_remap(K_src, dist, K_virtual, out_size=(vc["width"], vc["height"]))
-        cam_meta = {"source": "pocoX3_calib_yaml", "K_src": K_src.tolist(), "dist": dist.tolist(), "K_virtual": K_virtual.tolist()}
+        cam_meta = {"source": "pocoX3_calib_yaml" + ("_focal_override" if args.override_focal else ""),
+                    "K_src": K_src.tolist(), "dist": dist.tolist(), "K_virtual": K_virtual.tolist()}
         f_src = float(K_src[0, 0])
     else:
         calib_subset = sample_calibration_frames(args.video, n_frames=20, max_seconds=args.max_sec)
@@ -435,11 +502,20 @@ def main() -> None:
     print(f"[{run_id}] {len(frames)} frames @ ~{args.fps:.0f} fps | black_border={black_frac:.2%} | "
           f"DPVO rows {row_top}..{h_crop} of {H} | bottom static profile {band_profile}")
 
-    # 3. DPVO --------------------------------------------------------------------
-    poses, _ = run_dpvo(frames, K_virtual, weights_path="external/weights/dpvo.pth", row_top=row_top, row_bottom=h_crop)
+    if args.export_frames:
+        export_frames_for_slam(args.export_frames, frames, K_virtual, row_top, h_crop, ts_rel, frame_idx, args)
+        return
+
+    # 3. Poses: DPVO, or an external SLAM trajectory --------------------------------
+    pose_meta = {"pose_source": "dpvo"}
+    if args.pose_file:
+        poses, pose_meta = load_external_poses(args.pose_file, len(frames), args.fps)
+    else:
+        poses, _ = run_dpvo(frames, K_virtual, weights_path="external/weights/dpvo.pth", row_top=row_top, row_bottom=h_crop)
+        pose_meta["pose_forward_fraction"] = _rnd(forward_motion_fraction(poses, max(1, round(args.fps))))
     gc.collect()
     if len(poses) != len(frames):
-        print(f"WARNING: DPVO returned {len(poses)} poses for {len(frames)} frames; truncating to the shorter.")
+        print(f"WARNING: {len(poses)} poses for {len(frames)} frames; truncating to the shorter.")
     n = min(len(poses), len(frames))
     poses, ts_rel = poses[:n], ts_rel[:n]
     step_anom = detect_step_anomalies(poses, args.fps)
@@ -617,20 +693,24 @@ def main() -> None:
     vg_stats = height_stability(vg["t"], vg["h"], window_sec=qg["window_sec"])
 
     ud_plausible = ud_stats["median_m"] is not None and UNIDEPTH_PLAUSIBLE_HEIGHT_M[0] <= ud_stats["median_m"] <= UNIDEPTH_PLAUSIBLE_HEIGHT_M[1]
-    if ud_plausible:
+    scale_ud = round(float(np.median([s for _, s in ud_pair_scales])), 6) if ud_pair_scales else None
+    scale_gps = vo_eval.get("scale_gps_median")
+    scale_rel_diff = round(abs(scale_ud - scale_gps) / scale_gps, 4) if (ud_plausible and scale_ud and scale_gps) else None
+    # UniDepthV2's metric height is used only if its metric scale agrees with GPS; a plausible-
+    # looking but mis-scaled UniDepth (Bengaluru: 28% off GPS) must not be the height source.
+    ud_metric_verified = ud_plausible and scale_rel_diff is not None and scale_rel_diff <= geo_g["max_unidepth_gps_scale_diff"]
+    if ud_metric_verified:
         h_source, h_stats = "unidepth_v2", ud_stats
     elif vg_stats["n"] >= 10:
         h_source, h_stats = "vo_gps_triangulation", vg_stats
+    elif ud_plausible and scale_gps is None:
+        h_source, h_stats = "unidepth_v2_unverified_no_gps", ud_stats
     else:
         h_source, h_stats = None, height_stability([], [])
 
     h_rel_diff = None
     if ud_plausible and vg_stats["median_m"]:
         h_rel_diff = round(abs(ud_stats["median_m"] - vg_stats["median_m"]) / vg_stats["median_m"], 4)
-
-    scale_ud = round(float(np.median([s for _, s in ud_pair_scales])), 6) if ud_pair_scales else None
-    scale_gps = vo_eval.get("scale_gps_median")
-    scale_rel_diff = round(abs(scale_ud - scale_gps) / scale_gps, 4) if (ud_plausible and scale_ud and scale_gps) else None
     for w in vo_eval.get("windows", []):
         w0, w1 = w["window_s"]
         ws = [s for (t, s) in ud_pair_scales if w0 <= t < w1]
@@ -655,6 +735,8 @@ def main() -> None:
     # 9. Report ----------------------------------------------------------------
     report = {
         "run_id": run_id,
+        **pose_meta,
+        "calib_source": cam_meta.get("source", cam_meta.get("model")),
         "seed": args.seed,
         "dataset": args.dataset,
         "video": args.video,

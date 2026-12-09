@@ -20,7 +20,11 @@ from p1_metrics import (  # noqa: E402
     evaluate_geometry_gates,
     evaluate_vo_against_gps,
     foe_points,
+    forward_motion_fraction,
     gps_track_from_positions,
+    interpolate_keyframe_poses,
+    matrix_to_quat,
+    quat_to_matrix,
     gps_track_from_speed,
     ground_height_from_points,
     height_along_normal,
@@ -408,3 +412,29 @@ def test_height_along_normal_robust_to_clutter_and_few_points():
     free = ground_height_from_points(pts, z_range=(3, 45))
     assert free is None or abs(free["height_m"] - h) > 0.0  # free RANSAC needs >= 30 points
     assert height_along_normal(pts[:6], n_cam) is None
+
+
+def test_quaternion_roundtrip():
+    rng = np.random.default_rng(2)
+    for _ in range(200):
+        q = rng.normal(size=4)
+        q /= np.linalg.norm(q)
+        R = quat_to_matrix(q)
+        assert np.allclose(R @ R.T, np.eye(3), atol=1e-12) and np.linalg.det(R) > 0
+        assert np.allclose(quat_to_matrix(matrix_to_quat(R)), R, atol=1e-10)
+
+
+def test_keyframe_interpolation_and_forward_fraction():
+    d = make_drive(yaw_rate_fn=lambda t: 10.0 if 20 <= t < 30 else 0.0)
+    P = d["poses"]
+    kf = np.arange(0, len(P), 6)
+    est = interpolate_keyframe_poses(kf.astype(float), P[kf], len(P))
+    assert np.allclose(est[kf], P[kf], atol=1e-9)
+    pos_err = np.linalg.norm(est[:, :3, 3] - P[:, :3, 3], axis=1)
+    # linear interpolation on an arc: chord sagitta L^2 / (8 R), L = 8 m/s * 0.4 s, R = v / omega
+    sagitta = (8.0 * 6 / FPS) ** 2 / (8 * 8.0 / math.radians(10.0))
+    assert pos_err[: kf[-1]].max() < 1.05 * sagitta
+    ang = [np.degrees(np.arccos(np.clip((np.trace(a[:3, :3].T @ b[:3, :3]) - 1) / 2, -1, 1))) for a, b in zip(est, P)]
+    assert max(ang[: kf[-1]]) < 0.01
+    assert forward_motion_fraction(P, 15) == 1.0
+    assert forward_motion_fraction(np.linalg.inv(P), 15) < 0.1
