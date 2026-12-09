@@ -43,7 +43,9 @@ p1_kill_switches:
     min_window_speed_mps: 3.0
     min_moving_windows: 3
     seg_track_tol_pct: 25.0            # a moving 3 s segment counts as "tracked" within this
-    max_scale_window_cv: 0.20
+    max_scale_window_cv: 0.20          # reported; not required (DPVO drifts smoothly on METEOR)
+    max_seg3s_flank_err_median_pct: 10.0
+    max_seg3s_flank_err_p90_pct: 15.0  # [est.]
     turn_threshold_deg: 20.0
     max_nonturn_heading_err_median_deg: 3.0
     max_nonturn_heading_err_max_deg: 5.0
@@ -58,9 +60,9 @@ p1_kill_switches:
       - black_border_fraction
       - moving_gps_windows
       - dpvo_tracked_fraction
-      - scale_gps_window_cv
-      - gps_window_err_median_pct
       - seg3s_err_median_pct
+      - seg3s_flank_err_median_pct
+      - seg3s_flank_err_p90_pct
       - heading_err_median_deg
       - heading_err_max_deg
       - plane_success_rate

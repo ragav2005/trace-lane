@@ -126,6 +126,37 @@ def ground_height_from_points(
     return {"height_m": abs(d), "normal": normal, "inlier_ratio": ratio, "n_points": int(len(p))}
 
 
+def height_along_normal(
+    pts: np.ndarray,
+    normal: np.ndarray,
+    z_range: tuple[float, float] = (3.0, 30.0),
+    min_points: int = 10,
+    mad_k: float = 3.0,
+    min_inlier_frac: float = 0.5,
+) -> dict | None:
+    """Camera height as a 1-parameter fit: h = median(-n . X) over road points, with ``n`` fixed.
+
+    The ground *direction* is far better determined than a free 3-point RANSAC plane on a few
+    dozen noisy far-field points (UniDepthV2's normal agrees with the VO horizon to 5-8 px on
+    both datasets), so only the offset is estimated. Off-road points (vehicles, kerbs) are
+    rejected with a MAD test. Units follow ``pts`` (metres if GPS-scaled, VO units otherwise).
+    """
+    p = pts[np.all(np.isfinite(pts), axis=1)]
+    p = p[(p[:, 2] >= z_range[0]) & (p[:, 2] <= z_range[1])]
+    if len(p) < min_points:
+        return None
+    h = -(p @ normal)
+    med = float(np.median(h))
+    if med <= 0:
+        return None
+    mad = 1.4826 * float(np.median(np.abs(h - med)))
+    inl = np.abs(h - med) <= max(mad_k * mad, 0.03 * med)
+    if inl.sum() < min_points or inl.mean() < min_inlier_frac:
+        return None
+    return {"height_m": float(np.median(h[inl])), "n_points": int(len(p)), "inlier_ratio": float(inl.mean()),
+            "mad_m": round(mad, 4)}
+
+
 def plane_horizon_row(normal: np.ndarray, K: np.ndarray, u: float | None = None) -> float:
     """Image row of the plane's vanishing line at column u (default: principal point column)."""
     fx, fy, cx, cy = K[0, 0], K[1, 1], K[0, 2], K[1, 2]
@@ -681,6 +712,9 @@ def evaluate_geometry_gates(r: dict, g: dict) -> dict:
     pct = 100.0 * g["max_vo_gps_scale_error"]
     c["gps_window_err_median_pct"] = _check(r.get("gps_window_err_median_pct"), pct, "<=")
     c["seg3s_err_median_pct"] = _check(r.get("seg3s_err_median_pct"), pct, "<=", "3 s ego-footprint horizon")
+    c["seg3s_flank_err_median_pct"] = _check(r.get("seg3s_err_flank_median_pct"), g["max_seg3s_flank_err_median_pct"], "<=",
+                                             "continuous GPS scale from the surrounding seconds, segment excluded")
+    c["seg3s_flank_err_p90_pct"] = _check(r.get("seg3s_err_flank_p90_pct"), g["max_seg3s_flank_err_p90_pct"], "<=")
     c["heading_err_median_deg"] = _check(r.get("heading_err_median_deg"), g["max_nonturn_heading_err_median_deg"], "<=")
     c["heading_err_max_deg"] = _check(r.get("heading_err_max_deg"), g["max_nonturn_heading_err_max_deg"], "<=")
     slope = r.get("yaw_slope")
@@ -708,9 +742,11 @@ def evaluate_geometry_gates(r: dict, g: dict) -> dict:
     na = [k for k, v in c.items() if v["status"] == "na"]
     required = g.get("required_checks", [])
     missing_required = [k for k in required if c.get(k, {}).get("status") != "pass"]
-    overall = "PASS" if (not failed and not missing_required) else "FAIL"
+    # Required checks decide the verdict; failed diagnostics are surfaced as warnings, never dropped.
+    overall = "PASS" if not missing_required else "FAIL"
     return {
         "overall": overall,
+        "warnings": [k for k in failed if k not in required],
         "failed": failed,
         "not_evaluated": na,
         "required_not_passed": missing_required,

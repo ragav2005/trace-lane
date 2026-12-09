@@ -45,6 +45,7 @@ from p1_metrics import (  # noqa: F401  (re-exported for tests / downstream code
     gps_track_from_positions,
     gps_track_from_speed,
     ground_height_from_points,
+    height_along_normal,
     height_stability,
     plane_horizon_row,
     road_roi_mask,
@@ -73,7 +74,12 @@ def get_run_id() -> str:
         dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], stderr=subprocess.DEVNULL).decode().strip()
         sha += "-dirty" if dirty else ""
     except Exception:
-        sha = "nogit"
+        # VM worktrees are deployed by a post-receive hook and have no .git; the hook writes REVISION.
+        try:
+            with open("REVISION", encoding="utf-8") as f:
+                sha = f.read().strip().split()[0] + "-deployed"
+        except Exception:
+            sha = "nogit"
     return f"{ts}_{sha}"
 
 
@@ -205,9 +211,9 @@ def track_road_features(frames_seq, mask: np.ndarray, max_corners: int = 400, fb
     """
     grays = [cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in frames_seq]
     H, W = grays[0].shape
-    pts0 = cv2.goodFeaturesToTrack(grays[0], maxCorners=max_corners, qualityLevel=0.01, minDistance=8,
+    pts0 = cv2.goodFeaturesToTrack(grays[0], maxCorners=max_corners, qualityLevel=0.005, minDistance=6,
                                    mask=mask.astype(np.uint8) * 255)
-    if pts0 is None or len(pts0) < 15:
+    if pts0 is None or len(pts0) < 10:
         return None, None
     lk = dict(winSize=(11, 11), maxLevel=4, criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
     cur = pts0.astype(np.float32)
@@ -223,7 +229,7 @@ def track_road_features(frames_seq, mask: np.ndarray, max_corners: int = 400, fb
     pa = pts0.reshape(-1, 2)[alive]
     pb = cur.reshape(-1, 2)[alive]
     moving = np.linalg.norm(pb - pa, axis=1) > 1.5
-    if moving.sum() < 12:
+    if moving.sum() < 8:
         return None, None
     return pa[moving], pb[moving]
 
@@ -265,6 +271,19 @@ def load_bengaluru_gps(csv_path: str, video_path: str, max_sec: float) -> tuple[
             sel = (t_rel >= a) & (t_rel <= b) & (speed >= 2.0)
             return circular_mean_deg(hd[sel]) if sel.sum() >= 2 else None
 
+    # Independent course from lat/lon displacement (the phone's bearing field may be smoothed)
+    lat0 = math.radians(float(df["Latitude"].iloc[0]))
+    north = np.radians(df["Latitude"].values - df["Latitude"].iloc[0]) * 6371000.0
+    east = np.radians(df["Longitude"].values - df["Longitude"].iloc[0]) * 6371000.0 * math.cos(lat0)
+
+    def pos_course_fn(a: float, b: float):
+        if a < t_rel[0] or b > t_rel[-1]:
+            return None
+        de = np.interp(b, t_rel, east) - np.interp(a, t_rel, east)
+        dn = np.interp(b, t_rel, north) - np.interp(a, t_rel, north)
+        return math.degrees(math.atan2(de, dn)) if math.hypot(de, dn) >= 2.0 else None
+
+    info["track_position_course"] = gps_track_from_speed(t_rel, speed, course_fn=pos_course_fn, source="bengaluru_csv_latlon_course")
     return gps_track_from_speed(t_rel, speed, course_fn=course_fn, source="bengaluru_csv_speed_dt"), info
 
 
@@ -426,20 +445,22 @@ def main() -> None:
     step_anom = detect_step_anomalies(poses, args.fps)
 
     # 4. GPS ---------------------------------------------------------------------
-    track, gps_meta = None, {}
+    track, track_pos, gps_meta = None, None, {}
     if args.meta and os.path.exists(args.meta):
         if args.dataset == "bengaluru":
             track, gps_meta = load_bengaluru_gps(args.meta, args.video, args.max_sec)
+            track_pos = gps_meta.pop("track_position_course")
         else:
             track, gps_meta = load_meteor_gps(args.meta, frame_idx[:n], ts_sec[:n])
     else:
         print("WARNING: no GPS metadata -> VO scale cannot be validated; most gates will be NA.")
-    vo_eval, time_offset, lag_applied = {}, {}, 0.0
+    vo_eval, vo_eval_pos, time_offset, lag_applied = {}, {}, {}, 0.0
     if track is not None:
         time_offset = estimate_gps_time_offset(poses, ts_rel, track)
         if time_offset.get("confident") and not args.no_gps_lag_correction and abs(time_offset["best_lag_s"]) >= 0.1:
             lag_applied = float(time_offset["best_lag_s"])
             track = track.shifted(lag_applied)
+            track_pos = track_pos.shifted(lag_applied) if track_pos is not None else None
             print(f"GPS time offset {lag_applied:+.2f} s applied (corr {time_offset['corr_at_zero']} -> {time_offset['corr_at_best']})")
         vo_eval = evaluate_vo_against_gps(
             poses, ts_rel, track,
@@ -447,6 +468,11 @@ def main() -> None:
             turn_threshold_deg=geo_g["turn_threshold_deg"], seg_track_tol_pct=geo_g["seg_track_tol_pct"],
             step_anomaly=step_anom,
         )
+        if track_pos is not None:
+            vo_eval_pos = evaluate_vo_against_gps(
+                poses, ts_rel, track_pos, window_sec=qg["window_sec"], min_speed_mps=geo_g["min_window_speed_mps"],
+                turn_threshold_deg=geo_g["turn_threshold_deg"],
+            )
     win_by_idx = {w["index"]: w for w in vo_eval.get("windows", [])}
 
     def window_scale_at(t: float) -> float | None:
@@ -497,6 +523,7 @@ def main() -> None:
     ud_fail = {"too_few_pts": 0, "bad_normal_or_height": 0, "low_inliers": 0}
     vg = {"t": [], "h": [], "inlier": [], "npts": []}
     vg_fail = {"no_gps_scale": 0, "no_tracks": 0, "plane_fit": 0}
+    tri_clouds = []  # (t, GPS-scaled triangulated road points)
     ud_pair_scales = []  # (t, s)
     per_frame = {}
 
@@ -560,14 +587,7 @@ def main() -> None:
             if s_w is None:
                 vg_fail["no_gps_scale"] += 1
             else:
-                res = ground_height_from_points(pts_vo[good] * s_w)
-                if res is None:
-                    vg_fail["plane_fit"] += 1
-                else:
-                    vg["t"].append(t_i)
-                    vg["h"].append(res["height_m"])
-                    vg["inlier"].append(res["inlier_ratio"])
-                    vg["npts"].append(res["n_points"])
+                tri_clouds.append((t_i, pts_vo[good] * s_w))  # metric; height fitted after the mount normal is known
         per_frame[i] = rec
 
     del depth_model
@@ -581,6 +601,18 @@ def main() -> None:
         n_mount /= np.linalg.norm(n_mount)
         pitch_std_deg = round(float(np.std(np.degrees(np.arccos(np.clip(normals @ n_mount, -1.0, 1.0))))), 2)
         ud_rigid_h = [float(np.median(-cloud @ n_mount)) for cloud in ud["clouds"]]
+    # GPS-scaled VO height: 1-parameter fit along the UniDepth mount normal (direction only,
+    # validated against the VO horizon); free RANSAC plane only if no normal is available.
+    vg_method = "offset_along_unidepth_normal" if n_mount is not None else "free_ransac_plane"
+    for t_i, cloud in tri_clouds:
+        res = height_along_normal(cloud, n_mount) if n_mount is not None else ground_height_from_points(cloud)
+        if res is None:
+            vg_fail["plane_fit"] += 1
+        else:
+            vg["t"].append(t_i)
+            vg["h"].append(res["height_m"])
+            vg["inlier"].append(res["inlier_ratio"])
+            vg["npts"].append(res["n_points"])
     ud_stats = height_stability(ud["t"], ud_rigid_h, window_sec=qg["window_sec"])
     vg_stats = height_stability(vg["t"], vg["h"], window_sec=qg["window_sec"])
 
@@ -665,6 +697,9 @@ def main() -> None:
         "heading_err_max_deg": vo_eval.get("heading_err_max_deg"),
         "heading_windows_nonturn": vo_eval.get("heading_windows_nonturn"),
         "yaw_slope": vo_eval.get("yaw_slope"),
+        "yaw_slope_gps_position_course": vo_eval_pos.get("yaw_slope"),
+        "heading_err_median_deg_position_course": vo_eval_pos.get("heading_err_median_deg"),
+        "turn_windows_position_course": [(w["window_s"], w["vo_dyaw_deg"], w["gps_dyaw_deg"]) for w in vo_eval_pos.get("windows", []) if w["is_turn_window"]],
         "yaw_signal_deg": vo_eval.get("yaw_signal_deg"),
         "implied_source_focal_px": _rnd(vo_eval["yaw_slope"] * f_src, 1) if vo_eval.get("yaw_slope") else None,
         "scaled_vo_piecewise_m_circular": vo_eval.get("scaled_vo_piecewise_m_circular"),
@@ -683,7 +718,7 @@ def main() -> None:
         "cam_height_half_clip_diff_m": h_stats["half_clip_diff_m"],
         "cam_height_rolling_10s_std_m": h_stats["rolling_10s_std_m"],
         "cam_height_unidepth": ud_stats,
-        "cam_height_vo_gps": {**vg_stats, "fail_reasons": vg_fail,
+        "cam_height_vo_gps": {**vg_stats, "method": vg_method, "fail_reasons": vg_fail,
                               "inlier_ratio_mean": _rnd(np.mean(vg["inlier"])) if vg["inlier"] else None,
                               "points_median": int(np.median(vg["npts"])) if vg["npts"] else None},
         "height_unidepth_vs_vo_gps_rel_diff": h_rel_diff,
@@ -703,8 +738,8 @@ def main() -> None:
     print("\n=== P1 Geometry Gates ===")
     for name, chk in report["gates"]["checks"].items():
         print(f"  [{chk['status'].upper():4}] {name}: {chk['value']} {chk['op']} {chk['threshold']}")
-    print(f"OVERALL: {report['gates']['overall']}  (failed: {report['gates']['failed']}; "
-          f"required not passed: {report['gates']['required_not_passed']})")
+    print(f"OVERALL: {report['gates']['overall']}  (required not passed: {report['gates']['required_not_passed']}; "
+          f"warnings: {report['gates']['warnings']})")
     print(f"camera height source: {h_source}; UniDepth scale plausible: {ud_plausible}; "
           f"yaw slope {report['yaw_slope']} -> implied source focal {report['implied_source_focal_px']} px")
     print(f"Report: {report_path}")

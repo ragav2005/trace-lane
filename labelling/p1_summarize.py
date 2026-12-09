@@ -46,7 +46,9 @@ def main(paths):
         with open(p, encoding="utf-8") as f:
             g = json.load(f).get("gates") or {}
         if g.get("overall") != "PASS":
-            print(f"\n{p}: failed {g.get('failed')}; required not passed {g.get('required_not_passed')}")
+            print(f"\n{p}: required not passed {g.get('required_not_passed')}")
+        if g.get("warnings"):
+            print(f"{p}: warnings {g.get('warnings')}")
 
 
 if __name__ == "__main__":

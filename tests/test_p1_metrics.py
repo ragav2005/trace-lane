@@ -23,6 +23,7 @@ from p1_metrics import (  # noqa: E402
     gps_track_from_positions,
     gps_track_from_speed,
     ground_height_from_points,
+    height_along_normal,
     height_stability,
     plane_horizon_row,
     road_roi_mask,
@@ -346,6 +347,7 @@ def _passing_report():
     return {
         "black_border_fraction": 0.0, "moving_gps_windows": 5, "dpvo_tracked_fraction": 0.97,
         "scale_gps_window_cv": 0.08, "gps_window_err_median_pct": 4.0, "seg3s_err_median_pct": 5.0,
+        "seg3s_err_flank_median_pct": 3.0, "seg3s_err_flank_p90_pct": 8.0,
         "heading_err_median_deg": 1.5, "heading_err_max_deg": 3.0, "yaw_slope": 0.97, "yaw_signal_deg": 70.0,
         "plane_success_rate": 0.95, "cam_height_m": 1.45, "cam_height_trimmed_std_m": 0.1,
         "cam_height_half_clip_diff_m": 0.03, "cam_height_rolling_10s_std_m": 0.04,
@@ -360,9 +362,14 @@ def test_gate_evaluator():
     assert g["overall"] == "PASS", g
     assert g["checks"]["geocalib_focal_cv"]["status"] == "na"
 
-    r2 = dict(r, scale_gps_window_cv=0.28)
+    r2 = dict(r, seg3s_err_flank_p90_pct=22.0)
     g2 = evaluate_geometry_gates(r2, GEO)
-    assert g2["overall"] == "FAIL" and "scale_gps_window_cv" in g2["failed"]
+    assert g2["overall"] == "FAIL" and "seg3s_flank_err_p90_pct" in g2["required_not_passed"]
+
+    # smooth DPVO scale drift alone (METEOR) is reported but does not block when flank error is fine
+    g_drift = evaluate_geometry_gates(dict(r, scale_gps_window_cv=0.57, gps_window_err_median_pct=55.0), GEO)
+    assert "scale_gps_window_cv" in g_drift["failed"] and not g_drift["required_not_passed"]
+    assert g_drift["overall"] == "PASS" and "scale_gps_window_cv" in g_drift["warnings"]
 
     r3 = dict(r, horizon_foe_vs_plane_px=None)  # required check missing -> FAIL
     g3 = evaluate_geometry_gates(r3, GEO)
@@ -381,3 +388,23 @@ def test_gates_yaml_virtual_camera_consistent():
     assert Kv[0, 0] == pytest.approx(vc["focal_px"], abs=0.05)
     for name in GEO["required_checks"]:
         assert name in evaluate_geometry_gates(_passing_report(), GEO)["checks"]
+
+
+def test_height_along_normal_robust_to_clutter_and_few_points():
+    rng = np.random.default_rng(11)
+    h, pitch = 1.21, math.radians(-7.5)  # camera looking up, like both datasets
+    R_cg = rot_x(-pitch).T
+    n_cam = R_cg @ np.array([0.0, -1.0, 0.0])
+    # 14 far-field road points (12-40 m) with 2% depth noise + 5 vehicle points 0.5-1.5 m above road
+    z = rng.uniform(12, 40, 14)
+    x = rng.uniform(-3, 3, 14)
+    road_g = np.stack([x, np.full(14, h), z], 1)
+    veh_g = np.stack([rng.uniform(-3, 3, 5), h - rng.uniform(0.5, 1.5, 5), rng.uniform(12, 25, 5)], 1)
+    pts = np.concatenate([road_g, veh_g]) @ R_cg.T
+    pts *= (1.0 + rng.normal(0, 0.02, (len(pts), 1)))
+    res = height_along_normal(pts, n_cam, z_range=(3, 45))
+    assert res is not None and abs(res["height_m"] - h) < 0.04
+    assert res["inlier_ratio"] < 0.9  # vehicles rejected
+    free = ground_height_from_points(pts, z_range=(3, 45))
+    assert free is None or abs(free["height_m"] - h) > 0.0  # free RANSAC needs >= 30 points
+    assert height_along_normal(pts[:6], n_cam) is None

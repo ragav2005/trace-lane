@@ -87,6 +87,7 @@ def main() -> None:
     parser.add_argument("--chunk-glob", default="data/raw/meteor/chunk_*", help="Glob pattern for split chunks.")
     parser.add_argument("--out-dir", default="data/raw/meteor/extracted", help="Destination directory.")
     parser.add_argument("--extract-p1", action="store_true", help="Extract all XMLs/metadata + 1 sample mp4 clip.")
+    parser.add_argument("--clips", nargs="+", default=None, help="Extract only these mp4 clips (by name stem, e.g. REC_2020_09_09_19_43_02_F).")
     args = parser.parse_args()
 
     chunks = sorted(glob.glob(args.chunk_glob))
@@ -101,6 +102,18 @@ def main() -> None:
             others = [i for i in infos if i not in mp4s and i not in xmls]
 
             print(f"Archive contains {len(infos)} files: {len(mp4s)} mp4s, {len(xmls)} xmls, {len(others)} other")
+            if args.clips:
+                wanted = set(args.clips)
+                hits = [m for m in mp4s if os.path.splitext(os.path.basename(m.filename))[0] in wanted]
+                missing = wanted - {os.path.splitext(os.path.basename(m.filename))[0] for m in hits}
+                os.makedirs(args.out_dir, exist_ok=True)
+                for m in hits:
+                    print(f"Extracting {m.filename} ({m.file_size / (1024**2):.1f} MB)")
+                    zf.extract(m, path=args.out_dir)
+                if missing:
+                    print(f"Not found in archive: {sorted(missing)}")
+                return
+
             for info in infos[:25]:
                 print(f"  {info.filename} ({info.file_size / (1024**2):.2f} MB)")
 
