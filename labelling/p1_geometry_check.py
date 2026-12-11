@@ -25,6 +25,7 @@ import numpy as np
 import torch
 
 from camera_norm import (
+    bengaluru_camera,
     build_pinhole_remap,
     build_virtual_K,
     estimate_geocalib_remap,
@@ -537,14 +538,9 @@ def main() -> None:
                     "virtual_pitch_deg": round(pitch, 3), "overlay_src_max_row": src_max_row, **pitch_meta}
         f_src = float(lens["f"])
     elif args.dataset == "bengaluru" and args.calib == "yaml":
-        K_src = np.array([[1250.6, 0.0, 978.4], [0.0, 1254.8, 562.1], [0.0, 0.0, 1.0]], dtype=np.float64)
-        dist = np.array([0.0936, -0.5403, 7.2525e-04, 0.0084, 0.7632], dtype=np.float64)
-        # The recorded stream is EIS-zoomed: scale fx, fy together (keep cx, cy and distortion) to the
-        # effective focal from configs/gates.yaml, unless a sweep value is given.
+        # The recorded stream is EIS-zoomed: the effective focal from configs/gates.yaml, unless a sweep value is given.
         f_eff = args.override_focal or gates.get("cameras", {}).get("bengaluru", {}).get("effective_focal_px")
-        if f_eff:
-            K_src[1, 1] *= f_eff / K_src[0, 0]
-            K_src[0, 0] = f_eff
+        K_src, dist = bengaluru_camera(f_eff)
         map_x, map_y = build_pinhole_remap(K_src, dist, K_virtual, out_size=(vc["width"], vc["height"]))
         cam_meta = {"source": "pocoX3_calib_yaml" + ("_focal_override" if args.override_focal else "_eis_effective_focal" if f_eff else ""),
                     "K_src": K_src.tolist(), "dist": dist.tolist(), "K_virtual": K_virtual.tolist()}

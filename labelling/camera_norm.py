@@ -13,6 +13,17 @@ def build_virtual_K(width: int = 960, height: int = 544, hfov_deg: float = 70.0)
     return np.array([[fx, 0.0, cx], [0.0, fy, cy], [0.0, 0.0, 1.0]], dtype=np.float64)
 
 
+def bengaluru_camera(f_eff: float | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Poco X3 calib.yaml (K, distortion). The recorded stream is EIS-zoomed: ``f_eff`` scales fx, fy
+    together (cx, cy and distortion kept); see cameras.bengaluru.effective_focal_px in configs/gates.yaml."""
+    K = np.array([[1250.6, 0.0, 978.4], [0.0, 1254.8, 562.1], [0.0, 0.0, 1.0]], dtype=np.float64)
+    dist = np.array([0.0936, -0.5403, 7.2525e-04, 0.0084, 0.7632], dtype=np.float64)
+    if f_eff:
+        K[1, 1] *= f_eff / K[0, 0]
+        K[0, 0] = f_eff
+    return K, dist
+
+
 def build_pinhole_remap(
     K_src: np.ndarray,
     dist_coeffs: np.ndarray,

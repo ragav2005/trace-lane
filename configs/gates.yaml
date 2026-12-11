@@ -176,3 +176,6 @@ training_alarms:
   max_pred_to_label_area_ratio: 2.0
   max_sky_positive_fraction: 0.01
   min_stage2_val_iou_gain: 1.0
+data_selection:                        # P2 (not frozen): which source video may become training data
+  holdout_window_min: 20               # owner: no training clip starts within this many minutes of an evaluation clip
+  bengaluru_extra_drives: [1654006195191, 1654007317545, 1654507149598, 1658384924059]   # owner: added in P3

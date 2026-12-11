@@ -1,0 +1,203 @@
+{
+ "phase": "P1",
+ "status": "complete",
+ "reasoning": "docs/DECISIONS.md",
+ "thresholds": {
+  "file": "configs/gates.yaml",
+  "block": "p1_kill_switches",
+  "frozen": true,
+  "check": "tests/test_gates_frozen.py",
+  "provisional_values_locked": 24
+ },
+ "kill_switches": {
+  "geometry": {
+   "result": "PASS",
+   "bengaluru": "full gates",
+   "meteor": {
+    "rule": "Plan C: fixed lens f 1000, auto pitch, per-clip median camera height",
+    "usable_hours_est": 4.4,
+    "usable_hours_lower": 2.74,
+    "usable_hours_floor": 2.5
+   }
+  },
+  "labels": {
+   "result": "PASS",
+   "ego_3s": {
+    "on_road": [
+     98,
+     98
+    ],
+    "on_vehicle": [
+     0,
+     98
+    ]
+   },
+   "ego_30m": {
+    "on_road": [
+     95,
+     95
+    ],
+    "on_vehicle": [
+     0,
+     95
+    ],
+    "day_on_road": [
+     82,
+     82
+    ],
+    "night_on_road": [
+     13,
+     13
+    ]
+   },
+   "oncoming": {
+    "precision": 0.933,
+    "correct": [
+     28,
+     30
+    ]
+   }
+  },
+  "learnability_test3": {
+   "result": "FAIL",
+   "on_record": true,
+   "threshold_iou": 0.5,
+   "frames": 20,
+   "attempts": [
+    {
+     "model": "bengaluru_only",
+     "iou": 0.231,
+     "area_ratio": 0.8,
+     "sky": 0.0
+    },
+    {
+     "model": "bengaluru_plus_meteor",
+     "iou": 0.365,
+     "area_ratio": 0.88,
+     "sky": 0.0,
+     "day_iou": 0.424,
+     "night_iou": 0.232
+    }
+   ],
+   "cause": {
+    "self_label_vs_hand_iou": 0.543,
+    "frames_with_self_label": 11,
+    "median_abs_lateral_offset_m": 0.49,
+    "explanation": "hand labels followed the lane centre; self-labels follow the driven path"
+   }
+  },
+  "learnability_eval": {
+   "result": "PASS",
+   "label_definition": "driven path",
+   "frames": {
+    "day": 45,
+    "night": 15,
+    "skipped": 0,
+    "clips": 29
+   },
+   "rule": {
+    "iou_min": 0.5,
+    "tolerance_m": 0.3,
+    "area_ratio": [
+     0.5,
+     2.0
+    ],
+    "sky_max": 0.01,
+    "prob_threshold": 0.5,
+    "fixed_before_labelling": true
+   },
+   "models": {
+    "bengaluru_plus_meteor": {
+     "result": "PASS",
+     "iou": 0.671,
+     "iou_strict": 0.624,
+     "iou_ci95_by_clip": [
+      0.6,
+      0.73
+     ],
+     "iou_strict_ci95_by_clip": [
+      0.55,
+      0.68
+     ],
+     "area_ratio": 0.84,
+     "sky": 0.0,
+     "day_iou": 0.623,
+     "day_iou_strict": 0.572,
+     "night_iou": 0.787,
+     "night_iou_strict": 0.753,
+     "frame_iou_median": 0.69,
+     "frames_iou_ge_0_5": 41,
+     "frame_iou_p10": 0.12
+    },
+    "bengaluru_only": {
+     "result": "FAIL",
+     "iou": 0.422,
+     "iou_strict": 0.398,
+     "area_ratio": 0.57,
+     "sky": 0.0
+    }
+   }
+  }
+ },
+ "definitions": {
+  "ego_label": {
+   "width_m": 1.8,
+   "path_m": 30.0,
+   "max_path_s": 10.0,
+   "meaning": "strip the car drives next",
+   "ignore": [
+    "road users",
+    "bonnet"
+   ]
+  },
+  "clip_acceptance": {
+   "meteor": "Plan C clip checks",
+   "bengaluru": "path checks per 60 s chunk + recording median height 0.8-1.9 m"
+  },
+  "model": {
+   "arch": "PIDNet-S",
+   "init": "ImageNet",
+   "input": [
+    768,
+    448
+   ],
+   "epochs": 40,
+   "train_frames": {
+    "bengaluru": 2516,
+    "meteor": 3542
+   }
+  }
+ },
+ "risks_for_p2_p3": [
+  {
+   "id": "yield",
+   "detail": "32-43% of METEOR clips pass geometry; usable hours may land near the 2.5 h floor"
+  },
+  {
+   "id": "night",
+   "detail": "3 of 24 night clips pass geometry; night score from 7 lit clips only"
+  },
+  {
+   "id": "misses",
+   "detail": "about 1 evaluation frame in 10 has IoU <= 0.12"
+  }
+ ],
+ "artefacts": {
+  "run_steps": [
+   "scripts/p1_test3.sh",
+   "scripts/p1_meteor_diag.sh"
+  ],
+  "hand_label_guide": "docs/P1_TEST3_GUIDE.md",
+  "scoring": "eval/p1_learnability.py",
+  "hand_labels": [
+   "data/p1_test3/hand",
+   "data/p1_eval/hand",
+   "data/p1_eval_night/hand"
+  ],
+  "not_in_git": [
+   "runs/p1_train/*/final.pt",
+   "runs/p1_eval/*",
+   "frame images"
+  ]
+ }
+}

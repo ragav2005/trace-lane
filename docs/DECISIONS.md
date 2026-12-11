@@ -225,3 +225,37 @@
   - **Thresholds:** frozen.
   - **Deviation from the plan:** the plan's rule after two failures is "take the Plan C row", but its fallback table has no learnability row. The owner instead redefined the label and re-evaluated.
   - **Risks carried into P2–P3:** METEOR clip acceptance 32–43% (usable hours near the 2.5 h floor in the worst case); night acceptance 3 of 24 clips; night evaluation drawn from only 7 lit clips; about 1 frame in 10 near-misses.
+
+## P2 Data ingest and camera normalisation
+- **The four day-1 questions were answered during P1, and the answers stand:**
+  - METEOR has no intrinsics or distortion in its XML. The lens is a fitted fixed Kannala-Brandt model (f 1000, k1 -0.039), with per-clip auto pitch for the two mounts.
+  - GPS on 1044 of 1249 clips is 1 Hz on the video clock; the other clips have cadence 27 or 1–26 frames and are not used for geometry.
+  - Annotations: CVAT tracks with IDs on every frame (interpolation mode). Boxes are used only as ignore regions.
+  - Bengaluru frames are continuous on the drives used (chunk durations verified).
+  - P2 re-checks frame continuity for every video (`labelling/p2_inventory.py`).
+- **The virtual camera stays 960×544 at 60° (fx 831.38), not the plan's 90°.** This was decided in P1: 90° left 42–54% black borders.
+- **Gate "GeoCalib within 5% of METEOR's focal" is not applicable:** METEOR provides no focal. The METEOR focal was settled in P1 by the VO-vs-GPS yaw slope.
+- **Hold-out rule for all training data from P2 on (owner's decision):** no training clip may start within 20 minutes of an evaluation clip (Test 3 and the evaluation set). This replaces whole-session exclusion.
+  - The 9 sessions holding evaluation frames are long and contain 8.3 of the 16.8 eligible hours. Excluding them whole would leave about 2.2 h of usable labels at the Plan C rate, below the 2.5 h floor.
+  - The ±20 min window keeps 11.9 eligible hours (about 3.1 h usable; 1.95 h at the Plan C lower bound).
+  - Training video can now come from the same day as an evaluation drive, but not from the same stretch of road.
+  - Set in `configs/gates.yaml` as `data_selection.holdout_window_min`.
+- **Four more Bengaluru drives join in P3 (owner's decision):** 1654006195191, 1654007317545, 1654507149598, 1658384924059 (about 68 min, all with GPS). They add margin above the usable-hours floor.
+- **"About 4 h of candidate video" becomes every clip that passes the P2 checks outside the hold-out.**
+  - At the measured Plan C yield (26% of clip time usable), 4 h of candidates would give about 1 h of labels.
+  - Balance across conditions is reported, not enforced, because night is scarce.
+- **Rain is not inventoried:** neither dataset tags it, and an automatic rain detector would be an unvalidated label. Condition is day/night, from virtual-view brightness against the frozen P1 night threshold.
+- **P2 inventory (`results/p2_inventory.csv`, summary `results/p2.json`).**
+  - **METEOR:** 1,250 clips, 18.65 h, all 1920×1080 at 30 fps, and every decodable clip has clean timestamps.
+  - **8 clips are broken in the dataset:** ffprobe finds no moov atom. Every METEOR file is exactly 80 MiB, which looks like dashcam pre-allocation, so these are recordings that were never finalised. They are excluded.
+  - **20 clips have XML that is missing or shorter than the video:** excluded, since GPS alignment needs both.
+  - **Candidates outside the ±20 min hold-out:** 718 clips, 11.58 h (9.23 h day, 2.35 h night).
+- **Bengaluru frame drops are accepted.**
+  - The phone drops single frames: 134 gaps, 119 frames in 38 min, at most 1.08 frames per gap. Only 3 of 36 chunks are gap-free in the source.
+  - The chunker's re-encode produces constant 30 fps and repeats the previous frame at each drop. A synthetic test with the same ffmpeg command showed 1791 frames with 9 gaps becoming 1800 frames with 0 gaps.
+  - So chunk timestamps are clean. Timing error is at most 1 frame (33 ms) and does not accumulate.
+  - Seek-by-index (which the label builder uses) matched sequential decode in the same test.
+- **Straight-line gate: PASS by visual check** on 19 seeded frames; the 20th was one of the broken clips.
+  - The automatic edge-straightness score is not used. Its first version measured the pinhole view as an equidistant fisheye (fixed). Even corrected, natural curved edges dominate it in a 60° view, so it did not separate the models.
+- **Disk plan for P3:** extracting all candidates would need about 52 GB against 45 GB free. P3 geometry unpacks each candidate clip temporarily and keeps only the accepted ones; the archive chunks stay until P3 ends.
+- **P2 complete.**
