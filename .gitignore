@@ -2,7 +2,12 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
-data/
+data/*
+# P1 hand labels (owner's work) + draw order + per-frame geometry are versioned; frame images are not
+!data/p1_test3/
+!data/p1_eval/
+!data/p1_eval_night/
+data/p1_*/*.jpg
 runs/
 mlruns/
 *.onnx
@@ -11,3 +16,4 @@ mlruns/
 notes/
 external/
 REVISION
+weights/

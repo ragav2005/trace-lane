@@ -10,45 +10,56 @@ python labelling/meteor_find_turn_clips.py ... --names-only 5     # top-5 clip n
 import argparse
 import glob
 import os
-import xml.etree.ElementTree as ET
+import re
 import zipfile
 
 import numpy as np
+from functools import partial
+from multiprocessing import Pool
+import sys
 
-from p1_metrics import ecef_course_fn, wrap_deg
-
-MAX_PLAUSIBLE_SPEED_MPS = 45.0
+from p1_metrics import MAX_PLAUSIBLE_SPEED_MPS, drop_gps_glitches, ecef_course_fn, gps_fix_arrivals, wrap_deg
 
 
-def clip_gps(zip_path: str, fps: float = 30.0, stride: int = 30):
-    t, xyz = [], []
+_TAG = {a: re.compile(rb"<" + a.encode() + rb">\s*([-+0-9.eE]+)\s*</" + a.encode() + rb">") for a in ("x-axis", "y-axis", "z-axis")}
+
+
+def read_xml_gps(zip_path: str, stride: int = 1) -> tuple[int, np.ndarray, np.ndarray]:
+    """(n_xml, frame numbers, ECEF xyz) for every frame with a valid fix; median of the frame's position tags.
+
+    Regex instead of a full XML parse: ~1,250 clips x 1,800 frames must scan in minutes.
+    """
+    frames, xyz = [], []
     with zipfile.ZipFile(zip_path, "r") as zf:
         names = {os.path.basename(n): n for n in zf.namelist() if n.endswith(".xml")}
         idxs = sorted(int(k[6:12]) for k in names if k.startswith("frame_") and k[6:12].isdigit())
         for idx in idxs:
             if idx % stride:
                 continue
-            root = ET.fromstring(zf.read(names[f"frame_{idx:06d}.xml"]))
-            vals = [[float(e.text) for e in root.findall(f".//{a}") if e.text] for a in ("x-axis", "y-axis", "z-axis")]
+            raw = zf.read(names[f"frame_{idx:06d}.xml"])
+            vals = [[float(v) for v in _TAG[a].findall(raw)] for a in ("x-axis", "y-axis", "z-axis")]
             if all(vals):
                 p = np.array([np.median(v) for v in vals])
-                if np.linalg.norm(p) > 1e6:
-                    t.append(idx / fps)
+                if np.linalg.norm(p) > 1e6:  # rejects 0,0,0 cold-boot fixes
+                    frames.append(idx)
                     xyz.append(p)
-    return np.array(t), np.array(xyz)
+    return len(names), np.array(frames, dtype=int), np.array(xyz)
+
+
+def clip_gps(zip_path: str, fps: float = 30.0, stride: int = 1):
+    """GPS fixes at their arrival frames (gps_fix_arrivals), times in s; stride > 1 only thins the XML read."""
+    _, frames, xyz = read_xml_gps(zip_path, stride)
+    if len(frames) == 0:
+        return np.zeros(0), np.zeros((0, 3))
+    fr, xyz, _ = gps_fix_arrivals(frames, xyz)
+    return fr / fps, xyz
 
 
 def drop_glitches(t: np.ndarray, xyz: np.ndarray, max_speed: float = MAX_PLAUSIBLE_SPEED_MPS):
-    """Keep fixes reachable from the previous kept fix at a plausible speed."""
+    """Keep fixes reachable at a plausible speed (shared rule: p1_metrics.drop_gps_glitches)."""
     if len(t) == 0:
         return t, xyz, 0.0
-    keep = [0]
-    for i in range(1, len(t)):
-        j = keep[-1]
-        dt = t[i] - t[j]
-        if dt > 0 and np.linalg.norm(xyz[i] - xyz[j]) / dt <= max_speed:
-            keep.append(i)
-    keep = np.array(keep)
+    keep = drop_gps_glitches(t, xyz, max_speed)
     return t[keep], xyz[keep], len(keep) / len(t)
 
 
@@ -83,6 +94,13 @@ def rank_key(s: dict):
     return (usable, s["turns_ge20"] > 0, min(s["net_turn_deg"], 180.0), s["speed_std_mps"])
 
 
+def _scan_one(z: str, max_sec: float):
+    try:
+        return z, summarise(*clip_gps(z), max_sec), None
+    except Exception as e:  # noqa: BLE001 - report and continue
+        return z, None, str(e)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--xml-dir", required=True)
@@ -90,22 +108,34 @@ def main():
     ap.add_argument("--max-sec", type=float, default=60.0)
     ap.add_argument("--top", type=int, default=20)
     ap.add_argument("--names-only", type=int, default=0, help="Print only the top-N clip names.")
+    ap.add_argument("--sample", type=int, default=0,
+                    help="Print N clip names drawn at random (seeded) from all usable-GPS clips: an unbiased "
+                         "set for the pooled usable-segment yield, unlike the turn-ranked list.")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     args = ap.parse_args()
     rows = []
-    for z in sorted(glob.glob(os.path.join(args.xml_dir, "*.zip"))):
-        name = os.path.splitext(os.path.basename(z))[0]
-        if name.startswith("REC_1970"):  # dashcam cold boot: no valid clock / GPS
-            continue
-        try:
-            s = summarise(*clip_gps(z), args.max_sec)
-        except Exception as e:  # noqa: BLE001 - report and continue
-            print(f"skip {name}: {e}")
-            continue
-        if s is None:
-            continue
-        has_video = bool(args.video_dir) and os.path.exists(os.path.join(args.video_dir, name + ".MP4"))
-        rows.append((name, has_video, s))
+    zips = [z for z in sorted(glob.glob(os.path.join(args.xml_dir, "*.zip")))
+            if not os.path.basename(z).startswith("REC_1970")]  # dashcam cold boot: no valid clock / GPS
+    with Pool(args.workers) as pool:
+        for k, (z, s, err) in enumerate(pool.imap(partial(_scan_one, max_sec=args.max_sec), zips, chunksize=4), 1):
+            name = os.path.splitext(os.path.basename(z))[0]
+            if k % 100 == 0:
+                print(f"scanned {k}/{len(zips)}", file=sys.stderr, flush=True)
+            if err:
+                print(f"skip {name}: {err}", file=sys.stderr)
+                continue
+            if s is None:
+                continue
+            has_video = bool(args.video_dir) and os.path.exists(os.path.join(args.video_dir, name + ".MP4"))
+            rows.append((name, has_video, s))
     rows.sort(key=lambda r: rank_key(r[2]), reverse=True)
+    if args.sample:
+        pool = sorted(name for name, _, s in rows if rank_key(s)[0])
+        rng = np.random.default_rng(args.seed)
+        for name in sorted(rng.choice(pool, size=min(args.sample, len(pool)), replace=False).tolist()):
+            print(name)
+        return
     if args.names_only:
         for name, _, s in rows[: args.names_only]:
             print(name)

@@ -2,7 +2,7 @@ project:
   name: self-labelling-lanes
   version: 0.1.0-p1
   seed: 42
-  frozen_after_p1: false
+  frozen_after_p1: true           # p1_kill_switches locked (tests/test_gates_frozen.py); change only with a DECISIONS entry
 virtual_camera:
   width: 960
   height: 544
@@ -10,6 +10,11 @@ virtual_camera:
   focal_px: 831.38
   cx: 480.0
   cy: 272.0
+cameras:
+  bengaluru:
+    calib_yaml_focal_px: 1250.6        # dataset calib.yaml (fx), measured without stabilisation
+    effective_focal_px: 1480.0         # recorded video is EIS-zoomed; yaw slope, UniDepth-GPS scale,
+                                       # height agreement and horizon all converge here (GeoCalib: 1513)
 deployment:
   path: B2
   runtime: onnxruntime_cpu_int8
@@ -30,7 +35,7 @@ p1_kill_switches:
     min_dpvo_tracked_fraction: 0.9
     max_vo_gps_scale_error: 0.1
     max_cam_height_std_m: 0.1
-    min_cam_height_m: 1.1
+    min_cam_height_m: 0.9              # dashboard phone (Bengaluru) measured ~1.0 m by two methods
     max_cam_height_m: 1.8
     max_horizon_error_px: 15.0
     max_geocalib_focal_cv: 0.03
@@ -45,7 +50,7 @@ p1_kill_switches:
     seg_track_tol_pct: 25.0            # a moving 3 s segment counts as "tracked" within this
     max_scale_window_cv: 0.20          # reported; not required (DPVO drifts smoothly on METEOR)
     max_seg3s_flank_err_median_pct: 10.0
-    max_seg3s_flank_err_p90_pct: 15.0  # [est.]
+    max_seg3s_flank_err_p90_pct: 15.0  # [frozen P1]
     turn_threshold_deg: 20.0
     max_nonturn_heading_err_median_deg: 3.0
     max_nonturn_heading_err_max_deg: 5.0
@@ -56,31 +61,104 @@ p1_kill_switches:
     max_cam_height_half_clip_diff_m: 0.10
     max_height_source_disagreement: 0.10
     max_unidepth_gps_scale_diff: 0.15
+    # Per-segment quality gate (owner's decision: labels come only from usable 3 s segments).
+    # A segment is usable when its two 3.5 s flanks agree on GPS/VO scale and VO rotation matches
+    # GPS inside each flank, with no VO jumps; the segment's own error is never used to decide.
+    usable_flank_scale_tol: 0.15       # [frozen P1] |log(scale_left / scale_right)| <= log(1.15)
+    usable_flank_rot_tol_deg: 6.0      # [frozen P1] per-flank VO-vs-GPS rotation mismatch
+    min_usable_segments: 10            # evidence floor per clip
+    min_usable_fraction: 0.5           # [frozen P1] per-clip yield; reported as a warning
+    min_usable_fraction_dataset: 0.6   # [frozen P1] pooled yield over the evaluated clips (p1_summarize)
+    max_usable_heading_err_median_deg: 3.0
+    max_usable_heading_err_p90_deg: 5.0
+    plan_c:                            # owner-approved after v10 (pooled yield 0.41, in the 0.3-0.6 band)
+      eligible_gps_cadence_frames: [29, 31]   # 1 Hz GPS on the video clock (meteor_audit.py)
+      clip_accept_checks:              # a clip's usable segments become labels only if these pass
+        - black_border_fraction
+        - usable_seg_count
+        - usable_flank_err_median_pct
+        - usable_flank_err_p90_pct
+        - usable_heading_err_median_deg
+        - usable_heading_err_p90_deg
+        - horizon_foe_vs_plane_px
+        - cam_height_min               # added with the median-height decision (METEOR thresholds)
+        - cam_height_max
+        - height_source_disagreement
+      min_usable_hours: 2.5            # [frozen P1] on the lower bound below, over all eligible clips
+      bootstrap_quantile: 0.05         # clip-bootstrap lower bound of the usable share of clip time
+      sample_clips: 30                 # fresh seeded draw; excludes every clip used for tuning
     required_checks:                   # must be PASS (not NA) for the overall gate
       - black_border_fraction
       - moving_gps_windows
-      - dpvo_tracked_fraction
-      - seg3s_err_median_pct
-      - seg3s_flank_err_median_pct
-      - seg3s_flank_err_p90_pct
-      - heading_err_median_deg
-      - heading_err_max_deg
+      - usable_seg_count
+      - usable_flank_err_median_pct
+      - usable_flank_err_p90_pct
+      - usable_heading_err_median_deg
+      - usable_heading_err_p90_deg
       - plane_success_rate
       - cam_height_min
       - cam_height_max
       - cam_height_rolling_10s_std_m
       - cam_height_half_clip_diff_m
       - horizon_foe_vs_plane_px
+    dataset_overrides:                 # merged over the keys above for that dataset (p1_metrics.geometry_gates_for)
+      meteor:                          # owner's decision: labels use each clip's median camera height
+        min_cam_height_m: 1.2          # [frozen P1] windscreen dashcam on a sedan / compact SUV
+        max_cam_height_m: 2.0          # [frozen P1]
+        max_height_source_disagreement: 0.15   # [frozen P1] UniDepthV2 vs GPS-scaled VO triangulation
+        required_checks:               # per-frame height stability is a warning on METEOR: the camera is
+          - black_border_fraction      # fixed to the car and the 10 s / half-clip scatter is estimator noise
+          - moving_gps_windows
+          - usable_seg_count
+          - usable_flank_err_median_pct
+          - usable_flank_err_p90_pct
+          - usable_heading_err_median_deg
+          - usable_heading_err_p90_deg
+          - plane_success_rate
+          - cam_height_min
+          - cam_height_max
+          - height_source_disagreement
+          - horizon_foe_vs_plane_px
   labels:
+    ego_width_m: 1.8                   # [frozen P1] vehicle-width corridor (MG Hector 1.84 m, Maruti Ciaz 1.73 m)
+    ego_path_m: 30.0                   # [frozen P1] ego label = the next 30 m driven (owner: distance, not time, so a
+                                       # single frame can predict its length; matches the 3-30 m scored band)
+    ego_max_path_s: 10.0               # [frozen P1] ...reached within this time, the whole span inside usable segments
+    recording_rules:                   # owner: the METEOR median-height rule, applied to Bengaluru labels
+      bengaluru:                       # (Bengaluru's Test 1 geometry gates themselves are unchanged)
+        chunk_accept_checks:           # per chunk: path accuracy only; per-frame height jitter is a warning
+          - black_border_fraction
+          - moving_gps_windows
+          - usable_seg_count
+          - usable_flank_err_median_pct
+          - usable_flank_err_p90_pct
+          - usable_heading_err_median_deg
+          - usable_heading_err_p90_deg
+          - horizon_foe_vs_plane_px
+        height_range_m: [0.8, 1.9]     # [frozen P1] any car-mounted phone (drive 3 sits higher, 1.42 m); the drive's median over its accepted chunks
+        max_height_source_disagreement: 0.15   # [frozen P1] median over accepted chunks, UniDepthV2 vs GPS-scaled VO
+    night_brightness_max: 70.0         # [frozen P1] mean grey level at or below which an audit frame is "night"
+    oncoming_min_speed_mps: 2.0        # [frozen P1] project report: >= 2 m/s
+    oncoming_max_heading_dev_deg: 30.0 # [frozen P1] heading within 30 deg of opposite to the ego car
+    oncoming_max_range_m: 40.0         # [frozen P1] ground casting beyond this is too noisy (1 px of box bottom ~ 1.2 m at 40 m)
     min_ego_on_road_out_of_100: 90
     max_ego_on_obstacle_out_of_100: 3
     min_oncoming_precision: 0.9
+    min_oncoming_audit_tracks: 30      # labelled tracks hand-checked for the precision figure
     min_oncoming_right_side_fraction: 0.9
   learnability:
     min_cross_city_ego_iou: 0.5
     max_sky_positive_fraction: 0.01
     min_area_ratio: 0.5
     max_area_ratio: 2.0
+    eval_min_depth_m: 3.0              # [frozen P1] scored band on the road: pixels whose ray meets the road plane
+    eval_max_depth_m: 30.0             # [frozen P1] between these depths; nearer / farther (and road users) ignored
+    test_frames_day: 15                # [frozen P1] 20 hand-labelled METEOR frames, in a fixed draw order
+    test_frames_night: 5
+    # Learnability evaluation set (after Test 3 failed; owner: ego label = driven path). Fixed before labelling.
+    eval_frames_day: 45                # [frozen P1] METEOR frames from drives never used in training, fixed draw order
+    eval_frames_night: 15              # [frozen P1]
+    eval_tolerance_m: 0.3              # [frozen P1] no-score band each side of the hand corridor (click error); strict IoU reported too
 quality_gates:
   window_sec: 10.0
   max_window_vo_gps_diff: 0.15

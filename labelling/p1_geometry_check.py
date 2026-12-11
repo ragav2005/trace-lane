@@ -30,19 +30,25 @@ from camera_norm import (
     estimate_geocalib_remap,
     save_camera_contract,
 )
+from lens_model import build_lens_remap
+from lens_scale import clip_foe_row
 from p1_metrics import (  # noqa: F401  (re-exported for tests / downstream code)
     GpsTrack,
     bottom_band_static_profile,
     circular_mean_deg,
+    MAX_PLAUSIBLE_SPEED_MPS,
     detect_step_anomalies,
+    drop_gps_glitches,
     dpvo_crop_rows,
     ecef_course_fn,
     estimate_gps_time_offset,
     evaluate_geometry_gates,
+    geometry_gates_for,
     evaluate_vo_against_gps,
     fit_ground_plane_ransac,
     foe_points,
     forward_motion_fraction,
+    gps_fix_arrivals,
     gps_track_from_positions,
     interpolate_keyframe_poses,
     load_tum_trajectory,
@@ -53,7 +59,6 @@ from p1_metrics import (  # noqa: F401  (re-exported for tests / downstream code
     plane_horizon_row,
     road_roi_mask,
     triangulate_correspondences,
-    wrap_deg,
 )
 
 # UniDepth metric scale is trusted only if its implied camera height is physically plausible.
@@ -74,8 +79,13 @@ def get_run_id() -> str:
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     try:
         sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], stderr=subprocess.DEVNULL).decode().strip()
-        dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], stderr=subprocess.DEVNULL).decode().strip()
-        sha += "-dirty" if dirty else ""
+        try:
+            dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"],
+                                            stderr=subprocess.DEVNULL).decode().strip()
+            sha += "-dirty" if dirty else ""
+        except Exception:
+            # VM: hook-deployed checkout (git log works, git status does not) -> tree == commit
+            sha += "-deployed"
     except Exception:
         # VM worktrees are deployed by a post-receive hook and have no .git; the hook writes REVISION.
         try:
@@ -220,6 +230,9 @@ def load_external_poses(path: str, n_frames: int, fps: float) -> tuple[np.ndarra
         print(f"WARNING: neither pose interpretation moves mostly forward (T_wc {fwd_a}, inverse {fwd_b}).")
     poses = np.einsum("ij,njk->nik", np.linalg.inv(poses[0]), poses)
     covered = (np.arange(n_frames) >= kf_idx.min()) & (np.arange(n_frames) <= kf_idx.max())
+    if covered.mean() < 0.9:
+        print(f"WARNING: pose file covers only frames {kf_idx.min():.0f}..{kf_idx.max():.0f} of {n_frames} "
+              f"({covered.mean():.0%}); SLAM lost tracking - poses after the last keyframe are frozen.")
     meta = {
         "pose_source": "mast3r_slam",
         "pose_file": path,
@@ -349,7 +362,7 @@ def load_meteor_gps(fxml_zip: str, frame_idx: np.ndarray, ts_sec: np.ndarray) ->
     xml_indices, coords = [], []
     with zipfile.ZipFile(fxml_zip, "r") as zf:
         xml_map = {os.path.basename(n): n for n in zf.namelist() if n.endswith(".xml")}
-        for idx in range(int(frame_idx[0]), int(frame_idx[-1]) + 1, 30):
+        for idx in range(int(frame_idx[0]), int(frame_idx[-1]) + 1):  # every frame: fixes arrive every 27-30 frames
             key = f"frame_{idx:06d}.xml"
             if key not in xml_map:
                 continue
@@ -365,8 +378,18 @@ def load_meteor_gps(fxml_zip: str, frame_idx: np.ndarray, ts_sec: np.ndarray) ->
     info = {"gps_xml_samples": len(coords)}
     if len(coords) < 3:
         return None, info
-    arr = np.stack(coords, axis=0)
+    fr, arr, cadence = gps_fix_arrivals(np.array(xml_indices), np.stack(coords, axis=0))
+    xml_indices = fr.tolist()
+    info["gps_fix_cadence_frames"] = cadence
+    info["gps_fixes"] = int(len(arr))
     t_rel = np.interp(np.array(xml_indices, dtype=np.float64), frame_idx.astype(np.float64), ts_sec - ts_sec[0])
+    keep = drop_gps_glitches(t_rel, arr)
+    info["gps_glitch_fixes_dropped"] = int(len(arr) - len(keep))
+    if len(keep) < len(arr):
+        print(f"GPS: dropped {len(arr) - len(keep)} of {len(arr)} XML fixes implying > {MAX_PLAUSIBLE_SPEED_MPS:.0f} m/s.")
+    arr, t_rel = arr[keep], t_rel[keep]
+    if len(arr) < 3:
+        return None, info
     steps = np.linalg.norm(np.diff(arr, axis=0), axis=1)
     info["gps_repeated_fix_fraction"] = round(float(np.mean(steps < 0.05)), 3)
     track = gps_track_from_positions(t_rel, arr, course_fn=ecef_course_fn(t_rel, arr), source="meteor_xml_ecef_1hz")
@@ -429,8 +452,19 @@ def main() -> None:
     parser.add_argument("--max-sec", type=float, default=60.0)
     parser.add_argument("--fps", type=float, default=15.0)
     parser.add_argument("--override-focal", type=float, default=None, help="Fixed source focal (px) for a focal sweep.")
-    parser.add_argument("--calib", choices=["yaml", "geocalib"], default="yaml",
-                        help="Bengaluru only: calib.yaml (default) or GeoCalib self-calibration (METEOR always uses GeoCalib).")
+    parser.add_argument("--calib", choices=["yaml", "geocalib", "lens"], default=None,
+                        help="yaml: Bengaluru calib.yaml (Bengaluru default). geocalib: per-clip GeoCalib (METEOR default). "
+                             "lens: the fixed METEOR lens from --lens-file (meteor_lens_fit.py).")
+    parser.add_argument("--lens-file", default="", help="Lens json written by meteor_lens_fit.py scale (with --calib lens).")
+    parser.add_argument("--virtual-pitch", default="0",
+                        help="--calib lens only: degrees to aim the virtual camera down, or 'auto' to put the "
+                             "image-only focus of expansion at --horizon-target-frac of the height.")
+    parser.add_argument("--horizon-target-frac", type=float, default=0.55)
+    parser.add_argument("--overlay-bottom-frac", type=float, default=0.045,
+                        help="--calib lens only: source rows in this bottom band (burned-in bar) are invalid.")
+    parser.add_argument("--save-geometry", action="store_true",
+                        help="Also write <prefix>_geometry.npz (poses, GPS distance, ground normal, height, remap) "
+                             "for the label generator (labelling/ego_labels.py).")
     parser.add_argument("--export-frames", default="", help="Write the virtual-camera PNGs + intrinsics for an external SLAM, then exit.")
     parser.add_argument("--pose-file", default="", help="Use this TUM trajectory (MASt3R-SLAM on --export-frames output) instead of DPVO.")
     parser.add_argument("--crop-bottom-frac", type=float, default=None, help="Bottom band removed before DPVO (default 0.08 meteor, 0 bengaluru).")
@@ -447,7 +481,7 @@ def main() -> None:
     os.makedirs(args.out_dir, exist_ok=True)
     with open("configs/gates.yaml", "r", encoding="utf-8") as f:
         gates = yaml.safe_load(f)
-    geo_g = gates["p1_kill_switches"]["geometry"]
+    geo_g = geometry_gates_for(gates["p1_kill_switches"]["geometry"], args.dataset)
     qg = gates["quality_gates"]
     tag = args.tag or (f"_f{int(args.override_focal)}" if args.override_focal else "")
     prefix = os.path.join(args.out_dir, f"{args.dataset}{tag}")
@@ -457,15 +491,62 @@ def main() -> None:
     assert abs(K_virtual[0, 0] - vc["focal_px"]) < 0.05, "gates.yaml focal_px inconsistent with hfov_deg"
 
     # 1. Camera normalisation --------------------------------------------------
-    if args.dataset == "bengaluru" and args.calib == "yaml":
+    if args.calib is None:
+        args.calib = "yaml" if args.dataset == "bengaluru" else "geocalib"
+    if args.calib == "yaml" and args.dataset != "bengaluru":
+        parser.error("--calib yaml is Bengaluru's calib.yaml; use geocalib or lens for METEOR")
+    if args.calib == "lens":
+        if not args.lens_file:
+            parser.error("--calib lens needs --lens-file")
+        if args.override_focal:
+            parser.error("--override-focal is not defined for --calib lens (the focal comes with the lens shape)")
+        with open(args.lens_file, encoding="utf-8") as fh:
+            lens = json.load(fh)
+        cap = cv2.VideoCapture(args.video)
+        src_size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+        cap.release()
+        out_wh = (vc["width"], vc["height"])
+        src_max_row = src_size[1] * (1.0 - args.overlay_bottom_frac) if args.overlay_bottom_frac > 0 else None
+        pitch_meta = {}
+        if args.virtual_pitch == "auto":
+            # Mounts differ (some METEOR clips have the horizon ~10 deg below centre, leaving ~60 road
+            # rows above the bottom crop). Measure the FOE from straight driving (images only) and re-aim.
+            mx0, my0 = build_lens_remap(K_virtual, out_wh, lens, src_size, src_max_row=src_max_row)
+            pre = sample_frames_at_fps(args.video, target_fps=5.0, max_seconds=args.max_sec, remap=(mx0, my0))[0]
+            pre = [cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in pre]
+            lk_mask = np.zeros(pre[0].shape, dtype=bool)
+            lk_mask[: int(pre[0].shape[0] * 0.90)] = True
+            foe_row, n_foe = clip_foe_row(pre, K_virtual, lk_mask, stride=5)
+            del pre, mx0, my0
+            gc.collect()
+            if foe_row is None or n_foe < 5:
+                pitch = 0.0
+                print(f"WARNING: virtual pitch auto: only {n_foe} straight moving runs; keeping pitch 0")
+            else:
+                target = args.horizon_target_frac * (vc["height"] - 1)
+                pitch = float(np.clip(math.degrees(math.atan((foe_row - target) / K_virtual[1, 1])), -15.0, 15.0))
+            pitch_meta = {"virtual_pitch_mode": "auto", "foe_row_pre": None if foe_row is None else round(foe_row, 1),
+                          "foe_runs": n_foe, "horizon_target_frac": args.horizon_target_frac}
+            print(f"virtual pitch: FOE row {foe_row if foe_row is None else round(foe_row, 1)} over {n_foe} runs -> "
+                  f"aim down {pitch:+.2f} deg")
+        else:
+            pitch = float(args.virtual_pitch)
+        map_x, map_y = build_lens_remap(K_virtual, out_wh, lens, src_size, pitch_deg=pitch, src_max_row=src_max_row)
+        cam_meta = {"source": "fixed_lens_kannala_brandt", "lens_file": args.lens_file,
+                    "lens": {k: lens[k] for k in ("f", "k1", "k2", "cx", "cy")}, "K_virtual": K_virtual.tolist(),
+                    "virtual_pitch_deg": round(pitch, 3), "overlay_src_max_row": src_max_row, **pitch_meta}
+        f_src = float(lens["f"])
+    elif args.dataset == "bengaluru" and args.calib == "yaml":
         K_src = np.array([[1250.6, 0.0, 978.4], [0.0, 1254.8, 562.1], [0.0, 0.0, 1.0]], dtype=np.float64)
         dist = np.array([0.0936, -0.5403, 7.2525e-04, 0.0084, 0.7632], dtype=np.float64)
-        if args.override_focal:
-            # e.g. phone EIS crops/zooms the stream: scale fx, fy together, keep cx, cy and distortion
-            K_src[1, 1] *= args.override_focal / K_src[0, 0]
-            K_src[0, 0] = args.override_focal
+        # The recorded stream is EIS-zoomed: scale fx, fy together (keep cx, cy and distortion) to the
+        # effective focal from configs/gates.yaml, unless a sweep value is given.
+        f_eff = args.override_focal or gates.get("cameras", {}).get("bengaluru", {}).get("effective_focal_px")
+        if f_eff:
+            K_src[1, 1] *= f_eff / K_src[0, 0]
+            K_src[0, 0] = f_eff
         map_x, map_y = build_pinhole_remap(K_src, dist, K_virtual, out_size=(vc["width"], vc["height"]))
-        cam_meta = {"source": "pocoX3_calib_yaml" + ("_focal_override" if args.override_focal else ""),
+        cam_meta = {"source": "pocoX3_calib_yaml" + ("_focal_override" if args.override_focal else "_eis_effective_focal" if f_eff else ""),
                     "K_src": K_src.tolist(), "dist": dist.tolist(), "K_virtual": K_virtual.tolist()}
         f_src = float(K_src[0, 0])
     else:
@@ -543,6 +624,8 @@ def main() -> None:
             window_sec=qg["window_sec"], min_speed_mps=geo_g["min_window_speed_mps"],
             turn_threshold_deg=geo_g["turn_threshold_deg"], seg_track_tol_pct=geo_g["seg_track_tol_pct"],
             step_anomaly=step_anom,
+            usable_flank_scale_tol=geo_g["usable_flank_scale_tol"],
+            usable_flank_rot_tol_deg=geo_g["usable_flank_rot_tol_deg"],
         )
         if track_pos is not None:
             vo_eval_pos = evaluate_vo_against_gps(
@@ -680,6 +763,12 @@ def main() -> None:
     # GPS-scaled VO height: 1-parameter fit along the UniDepth mount normal (direction only,
     # validated against the VO horizon); free RANSAC plane only if no normal is available.
     vg_method = "offset_along_unidepth_normal" if n_mount is not None else "free_ransac_plane"
+    # Only VO poses inside usable 3 s segments (flank quality gate) may triangulate the height.
+    usable_iv = [r["t"] for r in vo_eval.get("segments_3s", []) if r.get("usable")]
+    n_tri_all = len(tri_clouds)
+    if vo_eval.get("segments_3s"):
+        tri_clouds = [(t, c) for t, c in tri_clouds if any(a <= t <= b for a, b in usable_iv)]
+    vg_fail["outside_usable_segments"] = n_tri_all - len(tri_clouds)
     for t_i, cloud in tri_clouds:
         res = height_along_normal(cloud, n_mount) if n_mount is not None else ground_height_from_points(cloud)
         if res is None:
@@ -737,6 +826,7 @@ def main() -> None:
         "run_id": run_id,
         **pose_meta,
         "calib_source": cam_meta.get("source", cam_meta.get("model")),
+        "virtual_pitch_deg": cam_meta.get("virtual_pitch_deg"),
         "seed": args.seed,
         "dataset": args.dataset,
         "video": args.video,
@@ -775,6 +865,13 @@ def main() -> None:
         "seg3s_err_loo_median_pct": vo_eval.get("seg3s_err_loo_median_pct"),
         "seg3s_err_flank_median_pct": vo_eval.get("seg3s_err_flank_median_pct"),
         "seg3s_err_flank_p90_pct": vo_eval.get("seg3s_err_flank_p90_pct"),
+        "usable_fraction": vo_eval.get("usable_fraction"),
+        "usable_seg_count": vo_eval.get("usable_seg_count"),
+        "usable_flank_err_median_pct": vo_eval.get("usable_flank_err_median_pct"),
+        "usable_flank_err_p90_pct": vo_eval.get("usable_flank_err_p90_pct"),
+        "usable_heading_err_median_deg": vo_eval.get("usable_heading_err_median_deg"),
+        "usable_heading_err_p90_deg": vo_eval.get("usable_heading_err_p90_deg"),
+        "rejected_flank_err_median_pct": vo_eval.get("rejected_flank_err_median_pct"),
         "heading_err_median_deg": vo_eval.get("heading_err_median_deg"),
         "heading_err_max_deg": vo_eval.get("heading_err_max_deg"),
         "heading_windows_nonturn": vo_eval.get("heading_windows_nonturn"),
@@ -816,6 +913,22 @@ def main() -> None:
     report_path = f"{prefix}_p1_geometry_report.json"
     with open(report_path, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2, default=lambda o: o.tolist() if isinstance(o, np.ndarray) else str(o))
+
+    if args.save_geometry:
+        nan3 = np.full(3, np.nan)
+        np.savez_compressed(
+            f"{prefix}_geometry.npz",
+            poses=poses, ts_rel=ts_rel, frame_idx=frame_idx[:n], K_virtual=K_virtual,
+            n_mount=n_mount if n_mount is not None else nan3,
+            cam_height_m=np.float64(h_stats["median_m"] if h_stats["median_m"] is not None else np.nan),
+            gps_t=track.t if track is not None else np.zeros(0), gps_cum_m=track.cum_m if track is not None else np.zeros(0),
+            usable_s=np.array([r["t"] for r in vo_eval.get("segments_3s", []) if r.get("usable")], dtype=np.float64).reshape(-1, 2),
+            map_x=map_x, map_y=map_y, valid_mask=valid_mask, rows=np.array([row_top, h_crop]),
+            horizon_row=np.float64(med_hor if med_hor is not None else np.nan),
+            camera_json=np.array(f"{prefix}_camera.json"), report_json=np.array(report_path),
+            video=np.array(args.video), meta=np.array(args.meta), dataset=np.array(args.dataset),
+        )
+        print(f"geometry -> {prefix}_geometry.npz")
 
     print("\n=== P1 Geometry Gates ===")
     for name, chk in report["gates"]["checks"].items():

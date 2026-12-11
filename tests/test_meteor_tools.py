@@ -58,3 +58,32 @@ def test_extractor_clips_option(tmp_path):
     assert (out / "METEOR_Dataset/Raw Videos/REC_B_F.MP4").exists()
     assert not (out / "METEOR_Dataset/Raw Videos/REC_A_F.MP4").exists()
     assert "REC_MISSING" in r.stdout
+
+
+def test_drop_gps_glitches_keeps_true_track_even_if_first_fix_is_wild():
+    from p1_metrics import drop_gps_glitches
+    t = np.arange(20, dtype=float)
+    xyz = np.stack([10.0 * t, np.zeros(20), np.zeros(20)], axis=1)  # 10 m/s straight
+    bad = xyz.copy()
+    bad[0] += 6.0e3   # wild first fix: a greedy chain from it would drop every real fix
+    bad[11] += 6.5e3  # isolated mid-clip jump (the 730 m/s window on REC_2020_09_09_19_33_43_F)
+    keep = drop_gps_glitches(t, bad)
+    assert 0 not in keep and 11 not in keep
+    assert len(keep) == 18
+    assert np.array_equal(drop_gps_glitches(t, xyz), np.arange(20))
+
+
+def test_scanner_sample_is_seeded_and_only_usable_clips(tmp_path):
+    xml = tmp_path / "xml"
+    xml.mkdir()
+    for k in range(6):
+        write_clip(xml / f"REC_2020_01_0{k}_00_00_00_F.zip", lambda t: 0.0, lambda t: 10.0)
+    write_clip(xml / "REC_2020_02_01_00_00_00_F.zip", lambda t: 0.0, lambda t: 0.5)  # parked: not usable
+    write_clip(xml / "REC_1970_01_01_00_00_00_F.zip", lambda t: 0.0, lambda t: 10.0)  # cold boot: skipped
+    cmd = [sys.executable, os.path.join(HERE, "..", "labelling", "meteor_find_turn_clips.py"), "--xml-dir", str(xml), "--sample", "4"]
+    a = subprocess.run(cmd + ["--seed", "1"], capture_output=True, text=True, check=True).stdout.split()
+    b = subprocess.run(cmd + ["--seed", "1"], capture_output=True, text=True, check=True).stdout.split()
+    c = subprocess.run(cmd + ["--seed", "2"], capture_output=True, text=True, check=True).stdout.split()
+    assert a == b and len(a) == 4 and len(set(a)) == 4
+    assert all(n.startswith("REC_2020_01_0") for n in a + c)
+    assert set(a) != set(c)

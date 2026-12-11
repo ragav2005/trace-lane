@@ -1,5 +1,6 @@
 """Summarise P1 geometry reports as one table: python labelling/p1_summarize.py runs/p1_geometry/*_report.json"""
 import json
+import os
 import sys
 
 COLS = [
@@ -18,6 +19,13 @@ COLS = [
     ("seg3s%", lambda r, p: r.get("seg3s_err_median_pct")),
     ("flank%", lambda r, p: r.get("seg3s_err_flank_median_pct")),
     ("flankP90", lambda r, p: r.get("seg3s_err_flank_p90_pct")),
+    ("usable", lambda r, p: r.get("usable_fraction")),
+    ("uSeg", lambda r, p: r.get("usable_seg_count")),
+    ("uErr%", lambda r, p: r.get("usable_flank_err_median_pct")),
+    ("uP90%", lambda r, p: r.get("usable_flank_err_p90_pct")),
+    ("uHdg", lambda r, p: r.get("usable_heading_err_median_deg")),
+    ("uHdgP90", lambda r, p: r.get("usable_heading_err_p90_deg")),
+    ("rejErr%", lambda r, p: r.get("rejected_flank_err_median_pct")),
     ("hdgMed", lambda r, p: r.get("heading_err_median_deg")),
     ("hdgMax", lambda r, p: r.get("heading_err_max_deg")),
     ("hSrc", lambda r, p: {"unidepth_v2": "UD", "vo_gps_triangulation": "VOGPS"}.get(r.get("cam_height_source"), "-")),
@@ -25,6 +33,7 @@ COLS = [
     ("hUD", lambda r, p: (r.get("cam_height_unidepth") or {}).get("median_m")),
     ("hVOGPS", lambda r, p: (r.get("cam_height_vo_gps") or {}).get("median_m")),
     ("h10sStd", lambda r, p: r.get("cam_height_rolling_10s_std_m")),
+    ("pitch", lambda r, p: r.get("virtual_pitch_deg")),
     ("horPx", lambda r, p: r.get("horizon_v_px_median")),
     ("foeDiff", lambda r, p: r.get("horizon_foe_vs_plane_px")),
     ("gpsLag", lambda r, p: (r.get("gps_time_offset") or {}).get("best_lag_s")),
@@ -34,7 +43,35 @@ COLS = [
 ]
 
 
+def pooled_yield(paths):
+    """Usable share of all moving 3 s segments, pooled per dataset (gate: min_usable_fraction_dataset)."""
+    try:
+        import yaml
+        with open(os.path.join(os.path.dirname(__file__), "..", "configs", "gates.yaml"), encoding="utf-8") as f:
+            need = yaml.safe_load(f)["p1_kill_switches"]["geometry"].get("min_usable_fraction_dataset")
+    except Exception:  # noqa: BLE001 -- the table is still useful without the threshold
+        need = None
+    pooled = {}
+    for p in paths:
+        with open(p, encoding="utf-8") as f:
+            r = json.load(f)
+        n_use, n_all = r.get("usable_seg_count"), r.get("seg3s_count")  # all moving 3 s segments
+        if n_use is None or not n_all:
+            continue
+        ds = pooled.setdefault(r.get("dataset", "?"), [0, 0, 0])
+        ds[0] += n_use
+        ds[1] += n_all
+        ds[2] += 1
+    for ds, (n_use, n_all, n_clip) in sorted(pooled.items()):
+        y = n_use / n_all if n_all else 0.0
+        verdict = "" if need is None else ("  PASS" if y >= need else "  FAIL") + f" (need >= {need})"
+        print(f"\npooled usable yield [{ds}]: {y:.3f} ({n_use}/{n_all} segments, {n_clip} reports){verdict}")
+
+
 def main(paths):
+    missing = [p for p in paths if not os.path.isfile(p)]
+    if not paths or missing:
+        sys.exit(f"usage: p1_summarize.py REPORT.json ...  (missing: {missing or 'no files given'})")
     rows = []
     for p in paths:
         with open(p, encoding="utf-8") as f:
@@ -44,6 +81,7 @@ def main(paths):
     print("  ".join(h.ljust(w) for (h, _), w in zip(COLS, widths)))
     for row in rows:
         print("  ".join(c.ljust(w) for c, w in zip(row, widths)))
+    pooled_yield(paths)
     for p in paths:
         with open(p, encoding="utf-8") as f:
             g = json.load(f).get("gates") or {}

@@ -446,6 +446,65 @@ def gps_track_from_speed(t_rel: np.ndarray, speed_mps: np.ndarray, **kw) -> GpsT
     return GpsTrack(t_rel, np.concatenate([[0.0], np.cumsum(seg)]), **kw)
 
 
+MAX_PLAUSIBLE_SPEED_MPS = 45.0
+
+
+def drop_gps_glitches(t: np.ndarray, xyz: np.ndarray, max_speed: float = MAX_PLAUSIBLE_SPEED_MPS,
+                      n_starts: int = 5) -> np.ndarray:
+    """Indices of position fixes forming the longest chain reachable at <= max_speed.
+
+    Each fix is kept if it is reachable from the previously kept fix at a plausible speed
+    (METEOR's XML GPS has isolated jumps of km). The chain is grown from each of the first
+    ``n_starts`` fixes and the longest one wins, so a glitched first fix cannot discard the clip.
+    """
+    t = np.asarray(t, dtype=np.float64)
+    xyz = np.asarray(xyz, dtype=np.float64)
+    if len(t) == 0:
+        return np.zeros(0, dtype=int)
+    best: list[int] = []
+    for s in range(min(n_starts, len(t))):
+        keep = [s]
+        for i in range(s + 1, len(t)):
+            j = keep[-1]
+            dt = t[i] - t[j]
+            if dt > 0 and np.linalg.norm(xyz[i] - xyz[j]) / dt <= max_speed:
+                keep.append(i)
+        if len(keep) > len(best):
+            best = keep
+    return np.array(best, dtype=int)
+
+
+def gps_fix_arrivals(frames: np.ndarray, xyz: np.ndarray, min_move_m: float = 1e-6) -> tuple[np.ndarray, np.ndarray, int | None]:
+    """Per-frame GPS (METEOR XML repeats the last fix on every frame) -> one sample per real fix.
+
+    A fix is taken at the frame where the position first changes, so its time is right whatever the
+    fix cadence (27 frames on some clips, 30 on others). Sampling every 30th frame instead returns a
+    fix that is 0-26 frames stale and sometimes skips one: ~11% median error on 3 s distances on a
+    27-frame clip. While the position does not change (a stop), the held fix is re-emitted every
+    `cadence` frames so a stop is not smeared into the next move. Returns (frames, xyz, cadence).
+    """
+    frames = np.asarray(frames)
+    xyz = np.asarray(xyz, dtype=np.float64)
+    if len(frames) == 0:
+        return frames, xyz, None
+    change = np.concatenate([[True], np.linalg.norm(np.diff(xyz, axis=0), axis=1) > min_move_m])
+    idx = np.nonzero(change)[0]
+    gaps = np.diff(frames[idx])
+    cadence = int(np.median(gaps)) if len(gaps) else None
+    if not cadence or cadence <= 0:
+        return frames[idx], xyz[idx], cadence
+    keep = []
+    for a, b in zip(idx, list(idx[1:]) + [len(frames)]):
+        keep.append(a)
+        f_end = frames[b - 1]
+        f = frames[a] + cadence
+        while f <= f_end and (b == len(frames) or frames[b] - f > cadence // 2):
+            keep.append(int(np.searchsorted(frames, f)))
+            f += cadence
+    keep = np.unique(np.array(keep, dtype=int))
+    return frames[keep], xyz[keep], cadence
+
+
 def gps_track_from_positions(t_rel: np.ndarray, xyz_m: np.ndarray, **kw) -> GpsTrack:
     seg = np.linalg.norm(np.diff(np.asarray(xyz_m, dtype=np.float64), axis=0), axis=1)
     return GpsTrack(np.asarray(t_rel, dtype=np.float64), np.concatenate([[0.0], np.cumsum(seg)]), **kw)
@@ -508,6 +567,9 @@ def evaluate_vo_against_gps(
     seg_step_sec: float = 1.0,
     seg_track_tol_pct: float = 25.0,
     step_anomaly: np.ndarray | None = None,
+    usable_flank_scale_tol: float = 0.15,
+    usable_flank_rot_tol_deg: float = 6.0,
+    usable_min_flank_sec: float = 2.0,
 ) -> dict:
     """Compare a DPVO trajectory to GPS.
 
@@ -520,6 +582,14 @@ def evaluate_vo_against_gps(
       * heading_err_*             -- course change, VO vs GPS, non-turn windows
       * yaw_slope                 -- regression of VO course change on GPS (focal check)
     ``scaled_vo_piecewise_m`` is circular by construction and only kept for reference.
+
+    Per-segment usability (label-time quality gate, decided WITHOUT the segment's own error):
+    a moving 3 s segment is usable when both flanks (>= usable_min_flank_sec each) exist, their
+    GPS/VO scales agree within usable_flank_scale_tol, VO rotation inside each flank matches GPS
+    within usable_flank_rot_tol_deg, and no VO step anomaly touches the flanks or the segment.
+    Honest accuracy on usable segments: the segment's own flank-scaled distance error, and the
+    heading change between the flanks (flank-to-flank course, not the within-flank rotation
+    used for selection). Rejected segments are summarised too, to show the gate discriminates.
     """
     ts_rel = np.asarray(ts_rel, dtype=np.float64)
     n = min(len(poses), len(ts_rel))
@@ -529,6 +599,24 @@ def evaluate_vo_against_gps(
 
     def vo_dist(t0: float, t1: float) -> float:
         return float(np.interp(t1, ts_rel, vo_cum) - np.interp(t0, ts_rel, vo_cum))
+
+    def has_jump(t0: float, t1: float) -> bool:
+        if step_anomaly is None or not len(step_anomaly):
+            return False
+        m = (ts_rel[:-1] >= t0) & (ts_rel[:-1] < t1)
+        return bool(np.any(step_anomaly[: len(m)][m[: len(step_anomaly)]]))
+
+    def gps_course(t0: float, t1: float) -> float | None:
+        return track.course_fn(t0, t1) if track.course_fn is not None else None
+
+    def rot_dev(a: float, b: float) -> float | None:
+        """|VO - GPS| course change from the first to the second half of [a, b]."""
+        m = (a + b) / 2.0
+        v0, v1 = vo_course_deg(poses, ts_rel, a, m), vo_course_deg(poses, ts_rel, m, b)
+        g0, g1 = gps_course(a, m), gps_course(m, b)
+        if None in (v0, v1, g0, g1):
+            return None
+        return abs(wrap_deg(wrap_deg(v1 - v0) - wrap_deg(g1 - g0)))
 
     t_end = min(float(ts_rel[-1]), track.t_end)
     windows = []
@@ -589,6 +677,13 @@ def evaluate_vo_against_gps(
         "seg3s_err_flank_median_pct": None,
         "seg3s_err_flank_p90_pct": None,
         "tracked_fraction": None,
+        "usable_fraction": None,
+        "usable_seg_count": 0,
+        "usable_flank_err_median_pct": None,
+        "usable_flank_err_p90_pct": None,
+        "usable_heading_err_median_deg": None,
+        "usable_heading_err_p90_deg": None,
+        "rejected_flank_err_median_pct": None,
         "scaled_vo_piecewise_m_circular": None,
         "windows": windows,
     }
@@ -644,15 +739,58 @@ def evaluate_vo_against_gps(
                 if (t0 - fa0) + (fb1 - t1) >= flank_sec and v_fl > 1e-12 and g_fl / ((t0 - fa0) + (fb1 - t1)) >= min_speed_mps:
                     flank_err = abs(vo_dist(t0, t1) * g_fl / v_fl - d_gps) / d_gps * 100.0
                     seg_flank.append(flank_err)
-                jump = False
-                if step_anomaly is not None and len(step_anomaly):
-                    m = (ts_rel[:-1] >= t0) & (ts_rel[:-1] < t1)
-                    jump = bool(np.any(step_anomaly[: len(m)][m[: len(step_anomaly)]]))
+                jump = has_jump(t0, t1)
                 ok = (err <= seg_track_tol_pct) and not jump
                 tracked.append(ok)
+                # usability: flanks only (never this segment's own GPS distance)
+                reasons, scale_ratio, rot_max, hdg_err = [], None, None, None
+                if flank_err is None or (t0 - fa0) < usable_min_flank_sec or (fb1 - t1) < usable_min_flank_sec:
+                    reasons.append("no_two_sided_flank")
+                else:
+                    gL, gR, vL, vR = track.dist(fa0, t0), track.dist(t1, fb1), vo_dist(fa0, t0), vo_dist(t1, fb1)
+                    if min(gL, gR) <= 1e-9 or min(vL, vR) <= 1e-12:
+                        reasons.append("flank_not_moving")
+                    else:
+                        scale_ratio = abs(math.log((gL / vL) / (gR / vR)))
+                        if scale_ratio > math.log1p(usable_flank_scale_tol):
+                            reasons.append("flank_scale_mismatch")
+                    devs = [rot_dev(fa0, t0), rot_dev(t1, fb1)]
+                    if None in devs:
+                        reasons.append("flank_rotation_unmeasured")
+                    else:
+                        rot_max = max(devs)
+                        if rot_max > usable_flank_rot_tol_deg:
+                            reasons.append("flank_rotation_mismatch")
+                    if has_jump(fa0, fb1):
+                        reasons.append("vo_jump")
+                    vL_c, vR_c = vo_course_deg(poses, ts_rel, fa0, t0), vo_course_deg(poses, ts_rel, t1, fb1)
+                    gL_c, gR_c = gps_course(fa0, t0), gps_course(t1, fb1)
+                    if None not in (vL_c, vR_c, gL_c, gR_c):
+                        hdg_err = abs(wrap_deg(wrap_deg(vR_c - vL_c) - wrap_deg(gR_c - gL_c)))
                 seg_records.append({"t": [round(t0, 1), round(t1, 1)], "err_pct": round(err, 2),
-                                    "err_flank_pct": round(flank_err, 2) if flank_err is not None else None, "vo_jump": jump})
+                                    "err_flank_pct": round(flank_err, 2) if flank_err is not None else None, "vo_jump": jump,
+                                    "usable": not reasons, "reject": reasons,
+                                    "flank_scale_logratio": round(scale_ratio, 4) if scale_ratio is not None else None,
+                                    "flank_rot_dev_deg": round(rot_max, 2) if rot_max is not None else None,
+                                    "heading_err_deg": round(hdg_err, 2) if hdg_err is not None else None})
         t0 += seg_step_sec
+
+    use = [r for r in seg_records if r["usable"]]
+    u_err = [r["err_flank_pct"] for r in use]
+    u_hdg = [r["heading_err_deg"] for r in use if r["heading_err_deg"] is not None]
+    rej_err = [r["err_flank_pct"] for r in seg_records if not r["usable"] and r["err_flank_pct"] is not None]
+    pct = lambda v, q: round(float(np.percentile(v, q)), 2) if v else None  # noqa: E731
+    out.update(
+        {
+            "usable_fraction": round(len(use) / len(seg_records), 4) if seg_records else None,
+            "usable_seg_count": len(use),
+            "usable_flank_err_median_pct": pct(u_err, 50),
+            "usable_flank_err_p90_pct": pct(u_err, 90),
+            "usable_heading_err_median_deg": pct(u_hdg, 50),
+            "usable_heading_err_p90_deg": pct(u_hdg, 90),
+            "rejected_flank_err_median_pct": pct(rej_err, 50),
+        }
+    )
 
     step_scales = np.array([by_idx[int(t // window_sec)]["scale"] if int(t // window_sec) in by_idx else s_med for t in ts_rel[:-1]])
 
@@ -795,6 +933,13 @@ def _check(value, threshold, op: str, note: str = "") -> dict:
     return d
 
 
+def geometry_gates_for(geo: dict, dataset: str | None) -> dict:
+    """The geometry gate block with ``dataset_overrides[dataset]`` merged over it."""
+    g = {k: v for k, v in geo.items() if k != "dataset_overrides"}
+    g.update((geo.get("dataset_overrides") or {}).get(dataset or "", {}))
+    return g
+
+
 def evaluate_geometry_gates(r: dict, g: dict) -> dict:
     """Pass/fail for every P1 geometry check. ``r`` is the report, ``g`` the geometry gate block."""
     c = {}
@@ -810,6 +955,16 @@ def evaluate_geometry_gates(r: dict, g: dict) -> dict:
     c["seg3s_flank_err_median_pct"] = _check(r.get("seg3s_err_flank_median_pct"), g["max_seg3s_flank_err_median_pct"], "<=",
                                              "continuous GPS scale from the surrounding seconds, segment excluded")
     c["seg3s_flank_err_p90_pct"] = _check(r.get("seg3s_err_flank_p90_pct"), g["max_seg3s_flank_err_p90_pct"], "<=")
+    c["usable_seg_count"] = _check(r.get("usable_seg_count"), g["min_usable_segments"], ">=",
+                                   "3 s segments passing the flank quality gate (enough evidence)")
+    c["usable_fraction"] = _check(r.get("usable_fraction"), g["min_usable_fraction"], ">=",
+                                  "share of moving 3 s segments usable for labels (yield)")
+    c["usable_flank_err_median_pct"] = _check(r.get("usable_flank_err_median_pct"), g["max_seg3s_flank_err_median_pct"], "<=",
+                                              "usable segments; usability never looks at the segment's own error")
+    c["usable_flank_err_p90_pct"] = _check(r.get("usable_flank_err_p90_pct"), g["max_seg3s_flank_err_p90_pct"], "<=")
+    c["usable_heading_err_median_deg"] = _check(r.get("usable_heading_err_median_deg"), g["max_usable_heading_err_median_deg"], "<=",
+                                                "flank-to-flank course change, VO vs GPS")
+    c["usable_heading_err_p90_deg"] = _check(r.get("usable_heading_err_p90_deg"), g["max_usable_heading_err_p90_deg"], "<=")
     c["heading_err_median_deg"] = _check(r.get("heading_err_median_deg"), g["max_nonturn_heading_err_median_deg"], "<=")
     c["heading_err_max_deg"] = _check(r.get("heading_err_max_deg"), g["max_nonturn_heading_err_max_deg"], "<=")
     slope = r.get("yaw_slope")

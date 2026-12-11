@@ -10,7 +10,6 @@ import yaml
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "labelling"))
 from camera_norm import build_virtual_K  # noqa: E402
 from p1_metrics import (  # noqa: E402
-    GpsTrack,
     bottom_band_static_profile,
     detect_step_anomalies,
     dpvo_crop_height,
@@ -357,6 +356,8 @@ def _passing_report():
         "cam_height_half_clip_diff_m": 0.03, "cam_height_rolling_10s_std_m": 0.04,
         "height_unidepth_vs_vo_gps_rel_diff": 0.05, "scale_unidepth_vs_gps_rel_diff": 0.04,
         "horizon_foe_vs_plane_px": 6.0, "geocalib_focal_cv": None,
+        "usable_seg_count": 40, "usable_fraction": 0.9, "usable_flank_err_median_pct": 3.0,
+        "usable_flank_err_p90_pct": 8.0, "usable_heading_err_median_deg": 1.0, "usable_heading_err_p90_deg": 3.0,
     }
 
 
@@ -366,9 +367,16 @@ def test_gate_evaluator():
     assert g["overall"] == "PASS", g
     assert g["checks"]["geocalib_focal_cv"]["status"] == "na"
 
-    r2 = dict(r, seg3s_err_flank_p90_pct=22.0)
+    r2 = dict(r, usable_flank_err_p90_pct=22.0)
     g2 = evaluate_geometry_gates(r2, GEO)
-    assert g2["overall"] == "FAIL" and "seg3s_flank_err_p90_pct" in g2["required_not_passed"]
+    assert g2["overall"] == "FAIL" and "usable_flank_err_p90_pct" in g2["required_not_passed"]
+
+    # owner's decision: whole-clip tracking is a warning; labels use only usable segments
+    g_seg = evaluate_geometry_gates(dict(r, seg3s_err_flank_p90_pct=40.0, dpvo_tracked_fraction=0.6,
+                                         heading_err_max_deg=40.0, usable_fraction=0.4), GEO)
+    assert g_seg["overall"] == "PASS"
+    assert {"seg3s_flank_err_p90_pct", "dpvo_tracked_fraction", "heading_err_max_deg", "usable_fraction"} <= set(g_seg["warnings"])
+    assert evaluate_geometry_gates(dict(r, usable_seg_count=4), GEO)["overall"] == "FAIL"
 
     # smooth DPVO scale drift alone (METEOR) is reported but does not block when flank error is fine
     g_drift = evaluate_geometry_gates(dict(r, scale_gps_window_cv=0.57, gps_window_err_median_pct=55.0), GEO)
@@ -384,6 +392,12 @@ def test_gate_evaluator():
 
     r5 = dict(r, cam_height_m=2.4)
     assert "cam_height_max" in evaluate_geometry_gates(r5, GEO)["failed"]
+
+
+def test_gates_yaml_camera_settings():
+    assert GEO["min_cam_height_m"] == 0.9 and GEO["max_cam_height_m"] == 1.8
+    cam = GATES["cameras"]["bengaluru"]
+    assert 1400 <= cam["effective_focal_px"] <= 1550 and cam["calib_yaml_focal_px"] == pytest.approx(1250.6)
 
 
 def test_gates_yaml_virtual_camera_consistent():
@@ -438,3 +452,121 @@ def test_keyframe_interpolation_and_forward_fraction():
     assert max(ang[: kf[-1]]) < 0.01
     assert forward_motion_fraction(P, 15) == 1.0
     assert forward_motion_fraction(np.linalg.inv(P), 15) < 0.1
+
+
+def _rescale_steps(poses, t, factor_fn):
+    vo = poses.copy()
+    f = np.array([factor_fn(x) for x in t[:-1]])[:, None]
+    vo[1:, :3, 3] = np.cumsum(np.diff(poses[:, :3, 3], axis=0) * f, axis=0)
+    return vo
+
+
+def test_usable_segments_reject_loop_failure_and_stay_honest():
+    """METEOR failure mode: VO misses half of a 270 deg loop and its scale collapses 5x in it.
+    The flank-only gate must drop the loop, keep the straights, and still count an error that
+    only the segment itself shows (it must never select on the segment's own error)."""
+    loop = lambda t: 18.0 if 30.0 <= t < 45.0 else 0.0
+    truth = make_drive(yaw_rate_fn=loop, speed_fn=lambda t: 10.0)
+    vo_d = make_drive(yaw_rate_fn=lambda t: 0.5 * loop(t), speed_fn=lambda t: 10.0)  # VO turns half as much
+    factor = lambda t: (0.2 if 33.0 <= t < 45.0 else 1.0) * (1.3 if 10.0 <= t < 13.0 else 1.0)
+    vo = scaled(_rescale_steps(vo_d["poses"], vo_d["t"], factor), 5.0)
+    track = gps_track_from_speed(truth["t"], truth["speed"], course_fn=heading_course_fn(truth["t"], truth["heading_deg"]))
+    r = evaluate_vo_against_gps(vo, truth["t"], track, step_anomaly=detect_step_anomalies(vo, FPS))
+
+    segs = {tuple(s["t"]): s for s in r["segments_3s"]}
+    for a in range(29, 46):  # every segment touching the loop is rejected
+        assert not segs[(float(a), float(a + 3))]["usable"], (a, segs[(float(a), float(a + 3))])
+    for a in (4, 18, 22, 50):  # clean straights are kept
+        assert segs[(float(a), float(a + 3))]["usable"], a
+    bump = segs[(10.0, 13.0)]  # error only inside the segment: flanks look clean -> usable, error counted
+    assert bump["usable"] and bump["err_flank_pct"] > 25.0
+    assert 0.4 < r["usable_fraction"] < 0.8
+    assert r["usable_flank_err_median_pct"] < 1.0
+    assert r["usable_flank_err_p90_pct"] > 5.0  # the honest bump shows up in the tail
+    u = [s["err_flank_pct"] for s in r["segments_3s"] if s["usable"]]
+    assert r["usable_flank_err_p90_pct"] == pytest.approx(float(np.percentile(u, 90)), abs=0.01)
+    assert r["rejected_flank_err_median_pct"] > 20.0
+    assert r["usable_heading_err_median_deg"] < 0.5
+
+
+def test_usable_rotation_check_needs_course():
+    d = make_drive()
+    r = evaluate_vo_against_gps(scaled(d["poses"], 3.0), d["t"], gps_track_from_speed(d["t"], d["speed"]))
+    assert r["usable_seg_count"] == 0  # no GPS course -> rotation unmeasured -> nothing usable
+    assert all({"flank_rotation_unmeasured", "no_two_sided_flank"} & set(s["reject"]) for s in r["segments_3s"])
+
+
+def test_usable_scale_check_alone_catches_scale_collapse():
+    """Straight road, correct rotation, VO scale drops 4x at 30 s (DPVO after a hard turn)."""
+    d = make_drive(speed_fn=lambda t: 10.0)
+    vo = scaled(_rescale_steps(d["poses"], d["t"], lambda t: 0.25 if t >= 30.0 else 1.0), 4.0)
+    track = gps_track_from_speed(d["t"], d["speed"], course_fn=heading_course_fn(d["t"], d["heading_deg"]))
+    r = evaluate_vo_against_gps(vo, d["t"], track)
+    segs = {tuple(s["t"]): s for s in r["segments_3s"]}
+    for a in range(27, 31):  # flanks straddle the collapse
+        s = segs[(float(a), float(a + 3))]
+        assert s["reject"] == ["flank_scale_mismatch"], (a, s)
+    assert segs[(10.0, 13.0)]["usable"] and segs[(45.0, 48.0)]["usable"]
+    u = [s["err_flank_pct"] for s in r["segments_3s"] if s["usable"]]
+    assert r["usable_flank_err_p90_pct"] == pytest.approx(float(np.percentile(u, 90)), abs=0.01)
+
+
+def test_usable_jump_check_alone_catches_rotation_glitch():
+    """A one-frame 25 deg orientation glitch (positions intact) is invisible to scale and chord
+    rotation; only the VO step-anomaly flag can reject the segments around it."""
+    d = make_drive(speed_fn=lambda t: 10.0)
+    vo = scaled(d["poses"], 2.0)
+    k = int(20.0 * FPS)
+    vo[k, :3, :3] = vo[k, :3, :3] @ rot_y(math.radians(25.0))
+    track = gps_track_from_speed(d["t"], d["speed"], course_fn=heading_course_fn(d["t"], d["heading_deg"]))
+    r = evaluate_vo_against_gps(vo, d["t"], track, step_anomaly=detect_step_anomalies(vo, FPS))
+    segs = {tuple(s["t"]): s for s in r["segments_3s"]}
+    assert segs[(18.0, 21.0)]["reject"] == ["vo_jump"]
+    assert segs[(14.0, 17.0)]["reject"] == ["vo_jump"]  # glitch inside the right flank
+    assert segs[(40.0, 43.0)]["usable"]
+
+
+def test_usable_heading_metric_reports_slow_yaw_drift():
+    """VO drifts 1 deg/s in yaw on a straight road: too slow for the within-flank rotation check
+    (segments stay usable) but the honest flank-to-flank heading error must expose it (~6.5 deg)."""
+    truth = make_drive(speed_fn=lambda t: 10.0)
+    vo_d = make_drive(speed_fn=lambda t: 10.0, yaw_rate_fn=lambda t: 1.0)
+    track = gps_track_from_speed(truth["t"], truth["speed"], course_fn=heading_course_fn(truth["t"], truth["heading_deg"]))
+    r = evaluate_vo_against_gps(scaled(vo_d["poses"], 2.0), truth["t"], track)
+    assert r["usable_fraction"] > 0.8
+    assert 5.0 < r["usable_heading_err_median_deg"] < 8.0
+
+
+def test_gps_fix_arrivals_fixes_stale_stride30_sampling():
+    """27-frame fix cadence (seen on METEOR): arrival-frame sampling recovers true distances, stride-30 does not."""
+    from p1_metrics import gps_fix_arrivals
+    fps, cad = 30.0, 27
+    frames = np.arange(1800)
+    speed = np.where((frames > 600) & (frames < 900), 0.0, 10.0)        # a 10 s stop mid-clip
+    true_pos = np.concatenate([[0.0], np.cumsum(speed[:-1] / fps)])
+    fix_frames = frames[frames % cad == 0]
+    held = fix_frames[np.searchsorted(fix_frames, frames, side="right") - 1]   # XML repeats the last fix
+    xyz = np.stack([true_pos[held], np.zeros(1800), np.zeros(1800)], 1)
+    fr, p, cadence = gps_fix_arrivals(frames, xyz)
+    assert cadence == cad
+    t = fr / fps
+    tr = frames / fps
+    ts = frames[::30] / fps                                                    # the old reader
+    for t0 in np.arange(1.0, 55.0, 3.0):
+        truth = np.interp(t0 + 3, tr, true_pos) - np.interp(t0, tr, true_pos)
+        new = np.interp(t0 + 3, t, p[:, 0]) - np.interp(t0, t, p[:, 0])
+        assert abs(new - truth) <= 0.35 + 1e-9                                  # < 1 frame of travel
+    old_err = [abs((np.interp(t0 + 3, ts, xyz[::30, 0]) - np.interp(t0, ts, xyz[::30, 0]))
+                   - (np.interp(t0 + 3, tr, true_pos) - np.interp(t0, tr, true_pos))) for t0 in np.arange(1.0, 19.0, 3.0)]
+    assert max(old_err) > 3.0                                                   # metres: the bug being fixed
+    # the stop stays a stop: samples inside it all sit at the same position
+    stop = (fr > 650) & (fr < 880)
+    assert stop.sum() >= 7 and np.ptp(p[stop, 0]) < 1e-9
+
+
+def test_gps_fix_arrivals_keeps_30_frame_clips():
+    from p1_metrics import gps_fix_arrivals
+    frames = np.arange(0, 1800, 30)
+    xyz = np.stack([frames * 0.3, np.zeros(len(frames)), np.zeros(len(frames))], 1)
+    fr, p, cadence = gps_fix_arrivals(frames, xyz)
+    assert cadence == 30 and np.array_equal(fr, frames)

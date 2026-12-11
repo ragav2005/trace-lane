@@ -2,7 +2,7 @@ SHELL := /bin/bash
 PYTHON ?= python3
 PYTHON_GEO ?= python3.10
 
-.PHONY: dirs setup-train setup-geo setup-laptop test-p0 clean
+.PHONY: dirs setup-train setup-geo setup-laptop test-p0 clean sync-gpu sync-cpu
 
 dirs:
 	mkdir -p configs labelling training deploy eval tests docs data/raw data/virtual data/labels data/lockbox runs
@@ -41,3 +41,11 @@ setup-laptop: dirs
 test-p0:
 	@if [ -d ".venv-train" ]; then VENV=".venv-train"; else VENV=".venv-laptop"; fi; \
 	. $$VENV/bin/activate && pytest tests/test_p0_repro.py -v
+
+# 5. Sync the working tree (uncommitted + new files) to a VM without committing on master.
+#    Pushes a snapshot commit to the VM's `wip` branch; the post-receive hook checks it out.
+sync-gpu:
+	scripts/sync_vm.sh gpu "$(MSG)"
+
+sync-cpu:
+	scripts/sync_vm.sh cpu "$(MSG)"
