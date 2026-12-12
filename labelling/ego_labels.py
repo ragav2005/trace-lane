@@ -36,6 +36,11 @@ _OBJ = re.compile(rb"<object>\s*<name>([^<]+)</name>.*?<xmin>([-\d.]+)</xmin>\s*
                   rb"<xmax>([-\d.]+)</xmax>\s*<ymax>([-\d.]+)</ymax>", re.S)
 
 
+def load_gates(path: str | None = None) -> dict:
+    with open(path or os.path.join(HERE, "..", "configs", "gates.yaml"), encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
 def load_label_gates(path: str | None = None) -> dict:
     with open(path or os.path.join(HERE, "..", "configs", "gates.yaml"), encoding="utf-8") as fh:
         return yaml.safe_load(fh)["p1_kill_switches"]["labels"]
@@ -450,13 +455,28 @@ def recording_of(clip: str) -> str:
     return re.sub(r"_c\d+$", "", clip)
 
 
+def recordings(clips: list[str], meteor_gap_min: float | None) -> dict[str, str]:
+    """clip -> recording. Bengaluru: the drive of a chunk. METEOR (owner's decision after P3): a session,
+    i.e. clips whose starts are at most ``meteor_gap_min`` apart share one rigid mount and one height, named
+    after its first clip. ``meteor_gap_min=None`` keeps every METEOR clip its own recording."""
+    out = {c: recording_of(c) for c in clips if not c.startswith("REC_")}
+    met = [c for c in clips if c.startswith("REC_")]
+    if meteor_gap_min is None:
+        out.update({c: c for c in met})
+    else:
+        from p1_meteor_train_clips import sessions
+        for sess in sessions(met, meteor_gap_min):
+            out.update({c: sess[0] for c in sess})
+    return out
+
+
 def cmd_build(a) -> None:
     """Write virtual-camera images, ego label PNGs (1 ego / 0 not / 255 ignore) and manifest.csv for every
     accepted clip's labellable frames, one every ``--stride`` poses. Chunks of one recording use that
     recording's median camera height over its accepted chunks (rigid mount, as on METEOR)."""
     lg = load_label_gates()
     width, path_m, max_s, night = lg["ego_width_m"], lg["ego_path_m"], lg["ego_max_path_s"], lg["night_brightness_max"]
-    geoms, heights, disagree = [], {}, {}
+    geoms, heights, disagree, dis_of = [], {}, {}, {}
     for p in sorted(set(sum((glob.glob(x) for x in a.geometry), []))):
         g = ClipGeometry(p)
         with open(g.report_json, encoding="utf-8") as fh:
@@ -466,16 +486,20 @@ def cmd_build(a) -> None:
             print(f"{g.clip}: not accepted ({','.join(failed) or 'no ground normal / height / GPS'}); no labels")
             continue
         geoms.append(g)
-        heights.setdefault(recording_of(g.clip), []).append(g.h)
-        disagree.setdefault(recording_of(g.clip), []).append(rep.get("height_unidepth_vs_vo_gps_rel_diff"))
+        dis_of[g.clip] = rep.get("height_unidepth_vs_vo_gps_rel_diff")
+    gap = (load_gates().get("data_selection") or {}).get("meteor_recording_gap_min")
+    rec_of = recordings([g.clip for g in geoms], gap)
+    for g in geoms:
+        heights.setdefault(rec_of[g.clip], []).append(g.h)
+        disagree.setdefault(rec_of[g.clip], []).append(dis_of[g.clip])
     rec_h = {}
     for r, v in heights.items():
-        ok, why = recording_ok(next(g.dataset for g in geoms if recording_of(g.clip) == r), v, disagree[r])
+        ok, why = recording_ok(next(g.dataset for g in geoms if rec_of[g.clip] == r), v, disagree[r])
         print(f"recording {r}: {len(v)} accepted clips, heights {min(v):.2f}-{max(v):.2f} m -> median "
               f"{float(np.median(v)):.2f} m{'' if ok else '; REJECTED: ' + why}")
         if ok:
             rec_h[r] = float(np.median(v))
-    geoms = [g for g in geoms if recording_of(g.clip) in rec_h]
+    geoms = [g for g in geoms if rec_of[g.clip] in rec_h]
     if not geoms:
         raise SystemExit("no clip to label")
     detector = YoloRoadUsers(a.detector, a.det_conf) if any(g.boxes is None for g in geoms) else None
@@ -484,7 +508,7 @@ def cmd_build(a) -> None:
     rows = []
     n_tried = n_uphill = 0
     for g in geoms:
-        g.h = rec_h[recording_of(g.clip)]
+        g.h = rec_h[rec_of[g.clip]]
         up0 = n_uphill
         idxs = g.labellable(path_m, max_s)[::a.stride]
         n0 = len(rows)
@@ -503,7 +527,7 @@ def cmd_build(a) -> None:
             cv2.imwrite(os.path.join(a.out, "images", name + ".jpg"), frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
             cv2.imwrite(os.path.join(a.out, "labels", name + ".png"), lab["label"])
             b = brightness(frame, g.valid)
-            rows.append({"name": name, "dataset": g.dataset, "clip": g.clip, "recording": recording_of(g.clip),
+            rows.append({"name": name, "dataset": g.dataset, "clip": g.clip, "recording": rec_of[g.clip],
                          "frame": int(g.frame_idx[i]), "t_s": round(float(g.ts[i]), 2),
                          "condition": "night" if b <= night else "day", "height_m": round(g.h, 3),
                          "ego_px": lab["ego_px"], "raw_px": lab["raw_px"],

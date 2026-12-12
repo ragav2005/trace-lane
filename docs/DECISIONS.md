@@ -259,3 +259,29 @@
   - The automatic edge-straightness score is not used. Its first version measured the pinhole view as an equidistant fisheye (fixed). Even corrected, natural curved edges dominate it in a 60° view, so it did not separate the models.
 - **Disk plan for P3:** extracting all candidates would need about 52 GB against 45 GB free. P3 geometry unpacks each candidate clip temporarily and keeps only the accepted ones; the archive chunks stay until P3 ends.
 - **P2 complete.**
+
+## P3 Pose, scale and ground at scale
+- **Run:** geometry (DPVO 15 fps, UniDepthV2, GPS scale, ground plane, camera height) on every P2 candidate (718 METEOR clips) with the Plan C settings (fixed lens f 1000, auto pitch), plus the 4 extra Bengaluru drives (`scripts/p3_geometry.sh`).
+  - A METEOR clip's video is unpacked from the archive for the run (size-checked), then kept only if the clip passes the Plan C clip checks; its report and geometry are kept either way.
+- **Gate 1 is scored under Plan C, not the plan's 60% share.** In P1 the owner replaced "at least 60% of candidate video passes" with Plan C: usable hours ≥ `plan_c.min_usable_hours` (2.5 h). P3 counts those hours on every candidate instead of estimating them from a 30-clip sample. The usable share of candidate time is still reported next to the plan's 60%, which Plan C's measured 26% does not reach.
+- **Gate 2 defines a METEOR "recording" as a session:** clips whose start times are at most 30 min apart, the same grouping as the hold-out work. Stability is the standard deviation of the accepted clips' median heights within a session (≤ 0.10 m).
+  - Which of the two cars filmed a clip is not in the data. The "differs between the cars" check is therefore reported per camera mount (virtual pitch > 5° = the tilted 2020-07/09 mount), as the closest observable split.
+- **Bengaluru acceptance is the label builder's:** per-chunk path checks, then, over a drive's passing chunks, the median height must lie in 0.8–1.9 m and the median UniDepthV2-vs-GPS-VO height disagreement must be ≤ 0.15 (both frozen in P1).
+- **P3 METEOR run:** all 718 candidates have geometry.
+  - 12 spot restarts, all recovered.
+  - One P1-era copy on disk was a 0-byte file. The script now re-unpacks empty videos.
+  - The broken video the P2 straight-line check hit was this 0-byte P1 copy, not one of the 8 broken dataset clips.
+- **Gate 1 (usable hours, Plan C) PASS:** 2.71 h (METEOR 2.47 h from 257 of 718 clips; Bengaluru 0.24 h from 28 of 105 chunks), against the 2.5 h floor.
+  - Usable share of candidate time is 20.3% (the plan's original 60% is not met; Plan C replaced it in P1).
+  - Night: 0.30 h usable from 145 night clips (13% of night time, against 23% of day time).
+- **Gate 2 (camera height per recording, std ≤ 0.10 m) FAILED as worded:** 13 of 22 sessions with 2+ accepted clips pass; median std 0.086 m.
+  - Within a session the mount is rigid, so this spread is per-clip estimator noise, which went straight into METEOR labels (each clip used its own height).
+  - **Owner's decision:** METEOR labels use the session's median height, as Bengaluru drives already use the drive median (`data_selection.meteor_recording_gap_min: 30`; `ego_labels.recordings`).
+  - Resulting uncertainty: the clip-bootstrap standard error of a session median is at most 0.079 m (median 0.033 m). 5 clips sit in single-clip sessions and keep their own estimate.
+  - "Differs between the two cars" cannot be checked: car identity is not in the data. Session medians run 1.39–1.83 m; the tilted 2020-07/09 mount gives 1.65 m against 1.70 m for the level mounts.
+- **Gate 3 (dashboard per clip) PASS:** `runs/p3_dash`, one image per clip (trajectory, scale vs GPS, height over time).
+- **Bengaluru extra drives:** of the 4 added drives (69 chunks), only 1654507149598 is accepted (9 chunks).
+  - 1654006195191, 1654007317545 and 1658384924059 fail the frozen height-source rule: median disagreement 0.46, 0.23 and 0.23 against 0.15. 1658384924059 loses 12 chunks that pass every path check. The rule is not relaxed.
+  - Bengaluru now has 4 of 7 drives accepted. Per-drive reasons are in `results/p3.json` (`bengaluru.drives`).
+- **Results:** `results/p3.json` (gates, per-session heights with the bootstrap standard error of each median, per-drive Bengaluru verdicts) and `results/p3_clips.csv` (one row per clip or chunk: accepted, usable seconds, failed checks, height). Built by `labelling/p3_geometry.py summary` from the reports.
+- **P3 closed:** Gate 1 PASS, Gate 2 FAILED as worded and resolved by the owner's session-median decision, Gate 3 PASS.

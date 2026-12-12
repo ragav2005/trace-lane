@@ -124,7 +124,7 @@
    "method": "visual check of seeded frames (runs/p2_straight/sheet_*.jpg)",
    "frames": 19,
    "frames_planned": 20,
-   "note": "1 drawn video is one of the 8 broken clips; the automatic edge-straightness score is not decisive in a 60 deg view (natural curved edges dominate) and is not used"
+   "note": "1 drawn video failed to decode: a 0-byte P1-era copy of REC_2020_10_29_04_01_14_F on the VM (not one of the 8 broken dataset clips; re-unpacked and processed in P3); the automatic edge-straightness score is not decisive in a 60 deg view (natural curved edges dominate) and is not used"
   },
   "geocalib_vs_meteor_focal_5pct": {
    "result": "NA",

@@ -1,0 +1,1270 @@
+{
+  "run_id": "20261215T052849Z_823555e-deployed",
+  "pose_source": "dpvo",
+  "pose_forward_fraction": 1.0,
+  "calib_source": "fixed_lens_kannala_brandt",
+  "virtual_pitch_deg": 9.185,
+  "seed": 42,
+  "dataset": "meteor",
+  "video": "data/raw/meteor/extracted/METEOR_Dataset/Raw Videos/REC_2020_07_12_02_51_27_F.MP4",
+  "fps": 15.0,
+  "max_sec": 60.0,
+  "virtual_hfov_deg": 60.0,
+  "source_focal_px": 1000.0,
+  "override_focal_px": null,
+  "geocalib_joint_focal_px": null,
+  "geocalib_focal_mean_px": null,
+  "geocalib_focal_cv": null,
+  "black_border_fraction": 0.0,
+  "crop_bottom_frac": 0.08,
+  "crop_top_frac": 0.0,
+  "dpvo_rows_used": [
+    0,
+    496
+  ],
+  "road_roi_source": "foe_horizon",
+  "road_roi_horizon_row": 297.8,
+  "road_roi_pixels": 81888,
+  "bottom_band_static_fraction": {
+    "0-4%": 0.0,
+    "4-8%": 0.0,
+    "8-12%": 0.0,
+    "12-16%": 0.0,
+    "16-20%": 0.0
+  },
+  "frames_sampled": 900,
+  "dpvo_step_anomaly_fraction": 0.0,
+  "dpvo_tracked_fraction": 0.9825,
+  "gps_source": "meteor_xml_ecef_1hz",
+  "gps_xml_samples": 1799,
+  "gps_fix_cadence_frames": 30,
+  "gps_fixes": 60,
+  "gps_glitch_fixes_dropped": 0,
+  "gps_repeated_fix_fraction": 0.0,
+  "gps_time_offset": {
+    "best_lag_s": -2.5,
+    "corr_at_best": 0.8412,
+    "corr_at_zero": 0.7445,
+    "confident": false
+  },
+  "gps_time_offset_applied_s": 0.0,
+  "gps_distance_m": 1110.99,
+  "moving_gps_windows": 6,
+  "scale_gps_median": 38.172861,
+  "scale_gps_window_cv": 0.1896,
+  "gps_window_err_median_pct": 8.26,
+  "gps_window_err_loo_median_pct": 5.01,
+  "seg3s_count": 57,
+  "seg3s_err_median_pct": 0.87,
+  "seg3s_err_p90_pct": 14.72,
+  "seg3s_err_loo_median_pct": 5.67,
+  "seg3s_err_flank_median_pct": 1.11,
+  "seg3s_err_flank_p90_pct": 7.46,
+  "usable_fraction": 0.7895,
+  "usable_seg_count": 45,
+  "usable_flank_err_median_pct": 0.98,
+  "usable_flank_err_p90_pct": 2.68,
+  "usable_heading_err_median_deg": 0.42,
+  "usable_heading_err_p90_deg": 1.01,
+  "rejected_flank_err_median_pct": 7.5,
+  "heading_err_median_deg": 0.29,
+  "heading_err_max_deg": 0.98,
+  "heading_windows_nonturn": 6,
+  "yaw_slope": 0.9085,
+  "yaw_slope_gps_position_course": null,
+  "heading_err_median_deg_position_course": null,
+  "turn_windows_position_course": [],
+  "yaw_signal_deg": 11.05,
+  "implied_source_focal_px": 908.5,
+  "scaled_vo_piecewise_m_circular": 1130.51,
+  "scale_unidepth_2frame_median": 16.424952,
+  "scale_unidepth_vs_gps_rel_diff": 0.5697,
+  "unidepth_scale_plausible": true,
+  "unidepth_trap_depth_median_m": 9.65,
+  "plane_frames_eval": 60,
+  "plane_success_rate": 1.0,
+  "plane_fail_reasons": {
+    "too_few_pts": 0,
+    "bad_normal_or_height": 0,
+    "low_inliers": 0
+  },
+  "plane_inlier_ratio_mean": 0.96,
+  "cam_pitch_std_deg": 0.26,
+  "cam_height_source": "vo_gps_triangulation",
+  "cam_height_m": 1.679,
+  "cam_height_trimmed_std_m": 0.106,
+  "cam_height_half_clip_diff_m": 0.076,
+  "cam_height_rolling_10s_std_m": 0.146,
+  "cam_height_unidepth": {
+    "n": 60,
+    "median_m": 1.728,
+    "mean_m": 1.726,
+    "std_m": 0.062,
+    "trimmed_std_m": 0.062,
+    "half_clip_diff_m": 0.008,
+    "rolling_10s_std_m": 0.029,
+    "rolling_10s_medians_m": [
+      1.693,
+      1.769,
+      1.705,
+      1.712,
+      1.753,
+      1.756
+    ]
+  },
+  "cam_height_vo_gps": {
+    "n": 31,
+    "median_m": 1.679,
+    "mean_m": 1.758,
+    "std_m": 0.589,
+    "trimmed_std_m": 0.106,
+    "half_clip_diff_m": 0.076,
+    "rolling_10s_std_m": 0.146,
+    "rolling_10s_medians_m": [
+      1.667,
+      1.986,
+      1.668,
+      1.622
+    ],
+    "method": "offset_along_unidepth_normal",
+    "fail_reasons": {
+      "no_gps_scale": 0,
+      "no_tracks": 1,
+      "plane_fit": 19,
+      "outside_usable_segments": 9
+    },
+    "inlier_ratio_mean": 0.87,
+    "points_median": 38
+  },
+  "height_unidepth_vs_vo_gps_rel_diff": 0.0292,
+  "horizon_v_px_median": 295.2,
+  "horizon_foe_v_px_median": 297.8,
+  "horizon_foe_vs_plane_px": 2.8,
+  "horizon_foe_pairs": 59,
+  "gps_windows": [
+    {
+      "index": 0,
+      "window_s": [
+        0.0,
+        10.0
+      ],
+      "gps_m": 197.02,
+      "vo_units": 5.422758,
+      "mean_speed_mps": 19.7,
+      "scale": 36.331386,
+      "vo_dyaw_deg": -0.22,
+      "gps_dyaw_deg": 0.76,
+      "is_turn_window": false,
+      "heading_err_deg": 0.98,
+      "err_loo_pct": 2.41,
+      "unidepth_scale_median": 7.036459
+    },
+    {
+      "index": 1,
+      "window_s": [
+        10.0,
+        20.0
+      ],
+      "gps_m": 202.13,
+      "vo_units": 5.700981,
+      "mean_speed_mps": 20.21,
+      "scale": 35.455015,
+      "vo_dyaw_deg": 1.54,
+      "gps_dyaw_deg": 1.92,
+      "is_turn_window": false,
+      "heading_err_deg": 0.38,
+      "err_loo_pct": 0.69,
+      "unidepth_scale_median": 5.798542
+    },
+    {
+      "index": 2,
+      "window_s": [
+        20.0,
+        30.0
+      ],
+      "gps_m": 208.25,
+      "vo_units": 5.938675,
+      "mean_speed_mps": 20.83,
+      "scale": 35.067348,
+      "vo_dyaw_deg": -3.38,
+      "gps_dyaw_deg": -3.2,
+      "is_turn_window": false,
+      "heading_err_deg": 0.18,
+      "err_loo_pct": 7.61,
+      "unidepth_scale_median": 32.174233
+    },
+    {
+      "index": 3,
+      "window_s": [
+        30.0,
+        40.0
+      ],
+      "gps_m": 152.94,
+      "vo_units": 3.822238,
+      "mean_speed_mps": 15.29,
+      "scale": 40.014336,
+      "vo_dyaw_deg": 0.49,
+      "gps_dyaw_deg": 0.28,
+      "is_turn_window": false,
+      "heading_err_deg": 0.21,
+      "err_loo_pct": 10.48,
+      "unidepth_scale_median": 19.987722
+    },
+    {
+      "index": 4,
+      "window_s": [
+        40.0,
+        50.0
+      ],
+      "gps_m": 170.06,
+      "vo_units": 3.187952,
+      "mean_speed_mps": 17.01,
+      "scale": 53.343465,
+      "vo_dyaw_deg": -3.23,
+      "gps_dyaw_deg": -3.4,
+      "is_turn_window": false,
+      "heading_err_deg": 0.17,
+      "err_loo_pct": 12.43,
+      "unidepth_scale_median": 26.178897
+    },
+    {
+      "index": 5,
+      "window_s": [
+        50.0,
+        59.0
+      ],
+      "gps_m": 180.59,
+      "vo_units": 3.38108,
+      "mean_speed_mps": 20.07,
+      "scale": 53.412963,
+      "vo_dyaw_deg": -0.7,
+      "gps_dyaw_deg": -1.49,
+      "is_turn_window": false,
+      "heading_err_deg": 0.79,
+      "err_loo_pct": 0.13,
+      "unidepth_scale_median": 13.999074
+    }
+  ],
+  "segments_3s": [
+    {
+      "t": [
+        0.0,
+        3.0
+      ],
+      "err_pct": 0.29,
+      "err_flank_pct": 0.96,
+      "vo_jump": false,
+      "usable": false,
+      "reject": [
+        "no_two_sided_flank"
+      ],
+      "flank_scale_logratio": null,
+      "flank_rot_dev_deg": null,
+      "heading_err_deg": null
+    },
+    {
+      "t": [
+        1.0,
+        4.0
+      ],
+      "err_pct": 0.77,
+      "err_flank_pct": 0.8,
+      "vo_jump": false,
+      "usable": false,
+      "reject": [
+        "no_two_sided_flank"
+      ],
+      "flank_scale_logratio": null,
+      "flank_rot_dev_deg": null,
+      "heading_err_deg": null
+    },
+    {
+      "t": [
+        2.0,
+        5.0
+      ],
+      "err_pct": 2.45,
+      "err_flank_pct": 3.41,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.01,
+      "flank_rot_dev_deg": 2.93,
+      "heading_err_deg": 0.81
+    },
+    {
+      "t": [
+        3.0,
+        6.0
+      ],
+      "err_pct": 1.76,
+      "err_flank_pct": 2.42,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0186,
+      "flank_rot_dev_deg": 0.96,
+      "heading_err_deg": 0.63
+    },
+    {
+      "t": [
+        4.0,
+        7.0
+      ],
+      "err_pct": 0.75,
+      "err_flank_pct": 0.97,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0169,
+      "flank_rot_dev_deg": 0.36,
+      "heading_err_deg": 0.65
+    },
+    {
+      "t": [
+        5.0,
+        8.0
+      ],
+      "err_pct": 2.03,
+      "err_flank_pct": 3.24,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0198,
+      "flank_rot_dev_deg": 0.42,
+      "heading_err_deg": 0.55
+    },
+    {
+      "t": [
+        6.0,
+        9.0
+      ],
+      "err_pct": 0.91,
+      "err_flank_pct": 1.8,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0203,
+      "flank_rot_dev_deg": 1.41,
+      "heading_err_deg": 0.25
+    },
+    {
+      "t": [
+        7.0,
+        10.0
+      ],
+      "err_pct": 1.44,
+      "err_flank_pct": 2.52,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.011,
+      "flank_rot_dev_deg": 0.57,
+      "heading_err_deg": 0.26
+    },
+    {
+      "t": [
+        8.0,
+        11.0
+      ],
+      "err_pct": 0.04,
+      "err_flank_pct": 0.74,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0394,
+      "flank_rot_dev_deg": 0.65,
+      "heading_err_deg": 0.39
+    },
+    {
+      "t": [
+        9.0,
+        12.0
+      ],
+      "err_pct": 2.96,
+      "err_flank_pct": 1.73,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0419,
+      "flank_rot_dev_deg": 0.27,
+      "heading_err_deg": 0.21
+    },
+    {
+      "t": [
+        10.0,
+        13.0
+      ],
+      "err_pct": 0.68,
+      "err_flank_pct": 0.97,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0457,
+      "flank_rot_dev_deg": 0.74,
+      "heading_err_deg": 0.13
+    },
+    {
+      "t": [
+        11.0,
+        14.0
+      ],
+      "err_pct": 0.17,
+      "err_flank_pct": 0.72,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0367,
+      "flank_rot_dev_deg": 1.14,
+      "heading_err_deg": 0.65
+    },
+    {
+      "t": [
+        12.0,
+        15.0
+      ],
+      "err_pct": 1.36,
+      "err_flank_pct": 2.5,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0274,
+      "flank_rot_dev_deg": 1.04,
+      "heading_err_deg": 0.34
+    },
+    {
+      "t": [
+        13.0,
+        16.0
+      ],
+      "err_pct": 0.5,
+      "err_flank_pct": 0.79,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0183,
+      "flank_rot_dev_deg": 1.03,
+      "heading_err_deg": 0.42
+    },
+    {
+      "t": [
+        14.0,
+        17.0
+      ],
+      "err_pct": 1.03,
+      "err_flank_pct": 1.16,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0033,
+      "flank_rot_dev_deg": 1.2,
+      "heading_err_deg": 0.32
+    },
+    {
+      "t": [
+        15.0,
+        18.0
+      ],
+      "err_pct": 0.07,
+      "err_flank_pct": 0.66,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0066,
+      "flank_rot_dev_deg": 0.44,
+      "heading_err_deg": 0.15
+    },
+    {
+      "t": [
+        16.0,
+        19.0
+      ],
+      "err_pct": 1.17,
+      "err_flank_pct": 1.11,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0107,
+      "flank_rot_dev_deg": 0.73,
+      "heading_err_deg": 0.42
+    },
+    {
+      "t": [
+        17.0,
+        20.0
+      ],
+      "err_pct": 0.46,
+      "err_flank_pct": 1.5,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0012,
+      "flank_rot_dev_deg": 0.42,
+      "heading_err_deg": 0.28
+    },
+    {
+      "t": [
+        18.0,
+        21.0
+      ],
+      "err_pct": 0.63,
+      "err_flank_pct": 0.21,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0021,
+      "flank_rot_dev_deg": 1.18,
+      "heading_err_deg": 0.34
+    },
+    {
+      "t": [
+        19.0,
+        22.0
+      ],
+      "err_pct": 1.8,
+      "err_flank_pct": 1.59,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0007,
+      "flank_rot_dev_deg": 1.11,
+      "heading_err_deg": 0.21
+    },
+    {
+      "t": [
+        20.0,
+        23.0
+      ],
+      "err_pct": 0.37,
+      "err_flank_pct": 0.19,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0104,
+      "flank_rot_dev_deg": 0.17,
+      "heading_err_deg": 0.54
+    },
+    {
+      "t": [
+        21.0,
+        24.0
+      ],
+      "err_pct": 0.63,
+      "err_flank_pct": 0.26,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0032,
+      "flank_rot_dev_deg": 0.39,
+      "heading_err_deg": 0.16
+    },
+    {
+      "t": [
+        22.0,
+        25.0
+      ],
+      "err_pct": 0.07,
+      "err_flank_pct": 0.51,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0167,
+      "flank_rot_dev_deg": 1.5,
+      "heading_err_deg": 0.08
+    },
+    {
+      "t": [
+        23.0,
+        26.0
+      ],
+      "err_pct": 0.4,
+      "err_flank_pct": 0.24,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0163,
+      "flank_rot_dev_deg": 0.43,
+      "heading_err_deg": 0.26
+    },
+    {
+      "t": [
+        24.0,
+        27.0
+      ],
+      "err_pct": 0.02,
+      "err_flank_pct": 0.13,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0076,
+      "flank_rot_dev_deg": 1.36,
+      "heading_err_deg": 0.57
+    },
+    {
+      "t": [
+        25.0,
+        28.0
+      ],
+      "err_pct": 0.04,
+      "err_flank_pct": 0.53,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0232,
+      "flank_rot_dev_deg": 0.61,
+      "heading_err_deg": 0.26
+    },
+    {
+      "t": [
+        26.0,
+        29.0
+      ],
+      "err_pct": 0.71,
+      "err_flank_pct": 0.05,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0207,
+      "flank_rot_dev_deg": 1.62,
+      "heading_err_deg": 0.63
+    },
+    {
+      "t": [
+        27.0,
+        30.0
+      ],
+      "err_pct": 0.08,
+      "err_flank_pct": 1.12,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0189,
+      "flank_rot_dev_deg": 1.38,
+      "heading_err_deg": 1.05
+    },
+    {
+      "t": [
+        28.0,
+        31.0
+      ],
+      "err_pct": 1.88,
+      "err_flank_pct": 1.66,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0112,
+      "flank_rot_dev_deg": 0.87,
+      "heading_err_deg": 0.96
+    },
+    {
+      "t": [
+        29.0,
+        32.0
+      ],
+      "err_pct": 15.04,
+      "err_flank_pct": 0.6,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0064,
+      "flank_rot_dev_deg": 1.39,
+      "heading_err_deg": 1.21
+    },
+    {
+      "t": [
+        30.0,
+        33.0
+      ],
+      "err_pct": 17.17,
+      "err_flank_pct": 6.14,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0884,
+      "flank_rot_dev_deg": 1.92,
+      "heading_err_deg": 0.85
+    },
+    {
+      "t": [
+        31.0,
+        34.0
+      ],
+      "err_pct": 14.79,
+      "err_flank_pct": 7.28,
+      "vo_jump": false,
+      "usable": false,
+      "reject": [
+        "flank_scale_mismatch"
+      ],
+      "flank_scale_logratio": 0.1929,
+      "flank_rot_dev_deg": 2.48,
+      "heading_err_deg": 1.45
+    },
+    {
+      "t": [
+        32.0,
+        35.0
+      ],
+      "err_pct": 14.67,
+      "err_flank_pct": 12.51,
+      "vo_jump": false,
+      "usable": false,
+      "reject": [
+        "flank_scale_mismatch"
+      ],
+      "flank_scale_logratio": 0.3155,
+      "flank_rot_dev_deg": 0.62,
+      "heading_err_deg": 1.48
+    },
+    {
+      "t": [
+        33.0,
+        36.0
+      ],
+      "err_pct": 7.45,
+      "err_flank_pct": 8.18,
+      "vo_jump": false,
+      "usable": false,
+      "reject": [
+        "flank_scale_mismatch"
+      ],
+      "flank_scale_logratio": 0.4202,
+      "flank_rot_dev_deg": 2.12,
+      "heading_err_deg": 0.52
+    },
+    {
+      "t": [
+        34.0,
+        37.0
+      ],
+      "err_pct": 2.11,
+      "err_flank_pct": 0.47,
+      "vo_jump": false,
+      "usable": false,
+      "reject": [
+        "flank_scale_mismatch"
+      ],
+      "flank_scale_logratio": 0.4282,
+      "flank_rot_dev_deg": 1.39,
+      "heading_err_deg": 0.01
+    },
+    {
+      "t": [
+        35.0,
+        38.0
+      ],
+      "err_pct": 13.65,
+      "err_flank_pct": 9.61,
+      "vo_jump": false,
+      "usable": false,
+      "reject": [
+        "flank_scale_mismatch"
+      ],
+      "flank_scale_logratio": 0.4182,
+      "flank_rot_dev_deg": 0.7,
+      "heading_err_deg": 1.13
+    },
+    {
+      "t": [
+        36.0,
+        39.0
+      ],
+      "err_pct": 23.52,
+      "err_flank_pct": 17.71,
+      "vo_jump": false,
+      "usable": false,
+      "reject": [
+        "flank_scale_mismatch"
+      ],
+      "flank_scale_logratio": 0.3619,
+      "flank_rot_dev_deg": 2.6,
+      "heading_err_deg": 1.84
+    },
+    {
+      "t": [
+        37.0,
+        40.0
+      ],
+      "err_pct": 24.7,
+      "err_flank_pct": 13.52,
+      "vo_jump": false,
+      "usable": false,
+      "reject": [
+        "flank_scale_mismatch"
+      ],
+      "flank_scale_logratio": 0.2899,
+      "flank_rot_dev_deg": 1.49,
+      "heading_err_deg": 1.61
+    },
+    {
+      "t": [
+        38.0,
+        41.0
+      ],
+      "err_pct": 25.07,
+      "err_flank_pct": 7.72,
+      "vo_jump": false,
+      "usable": false,
+      "reject": [
+        "flank_scale_mismatch"
+      ],
+      "flank_scale_logratio": 0.1839,
+      "flank_rot_dev_deg": 2.4,
+      "heading_err_deg": 2.92
+    },
+    {
+      "t": [
+        39.0,
+        42.0
+      ],
+      "err_pct": 1.58,
+      "err_flank_pct": 0.17,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0467,
+      "flank_rot_dev_deg": 1.77,
+      "heading_err_deg": 1.72
+    },
+    {
+      "t": [
+        40.0,
+        43.0
+      ],
+      "err_pct": 0.38,
+      "err_flank_pct": 0.38,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0134,
+      "flank_rot_dev_deg": 2.96,
+      "heading_err_deg": 0.71
+    },
+    {
+      "t": [
+        41.0,
+        44.0
+      ],
+      "err_pct": 0.8,
+      "err_flank_pct": 0.98,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0029,
+      "flank_rot_dev_deg": 0.46,
+      "heading_err_deg": 0.18
+    },
+    {
+      "t": [
+        42.0,
+        45.0
+      ],
+      "err_pct": 0.57,
+      "err_flank_pct": 1.64,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0091,
+      "flank_rot_dev_deg": 1.92,
+      "heading_err_deg": 0.13
+    },
+    {
+      "t": [
+        43.0,
+        46.0
+      ],
+      "err_pct": 0.74,
+      "err_flank_pct": 1.87,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0027,
+      "flank_rot_dev_deg": 0.08,
+      "heading_err_deg": 0.18
+    },
+    {
+      "t": [
+        44.0,
+        47.0
+      ],
+      "err_pct": 0.16,
+      "err_flank_pct": 0.06,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0084,
+      "flank_rot_dev_deg": 2.19,
+      "heading_err_deg": 0.91
+    },
+    {
+      "t": [
+        45.0,
+        48.0
+      ],
+      "err_pct": 1.3,
+      "err_flank_pct": 1.72,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0059,
+      "flank_rot_dev_deg": 0.83,
+      "heading_err_deg": 1.5
+    },
+    {
+      "t": [
+        46.0,
+        49.0
+      ],
+      "err_pct": 2.47,
+      "err_flank_pct": 3.1,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0078,
+      "flank_rot_dev_deg": 2.99,
+      "heading_err_deg": 0.51
+    },
+    {
+      "t": [
+        47.0,
+        50.0
+      ],
+      "err_pct": 0.35,
+      "err_flank_pct": 0.15,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0108,
+      "flank_rot_dev_deg": 1.79,
+      "heading_err_deg": 0.18
+    },
+    {
+      "t": [
+        48.0,
+        51.0
+      ],
+      "err_pct": 0.03,
+      "err_flank_pct": 1.09,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0038,
+      "flank_rot_dev_deg": 2.0,
+      "heading_err_deg": 0.13
+    },
+    {
+      "t": [
+        49.0,
+        52.0
+      ],
+      "err_pct": 1.24,
+      "err_flank_pct": 2.79,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0147,
+      "flank_rot_dev_deg": 1.14,
+      "heading_err_deg": 0.2
+    },
+    {
+      "t": [
+        50.0,
+        53.0
+      ],
+      "err_pct": 1.21,
+      "err_flank_pct": 0.8,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0004,
+      "flank_rot_dev_deg": 2.4,
+      "heading_err_deg": 0.32
+    },
+    {
+      "t": [
+        51.0,
+        54.0
+      ],
+      "err_pct": 0.87,
+      "err_flank_pct": 0.21,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0013,
+      "flank_rot_dev_deg": 1.18,
+      "heading_err_deg": 1.22
+    },
+    {
+      "t": [
+        52.0,
+        55.0
+      ],
+      "err_pct": 1.6,
+      "err_flank_pct": 2.25,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0068,
+      "flank_rot_dev_deg": 1.35,
+      "heading_err_deg": 0.86
+    },
+    {
+      "t": [
+        53.0,
+        56.0
+      ],
+      "err_pct": 0.12,
+      "err_flank_pct": 0.14,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0145,
+      "flank_rot_dev_deg": 1.91,
+      "heading_err_deg": 0.44
+    },
+    {
+      "t": [
+        54.0,
+        57.0
+      ],
+      "err_pct": 0.83,
+      "err_flank_pct": 1.41,
+      "vo_jump": false,
+      "usable": true,
+      "reject": [],
+      "flank_scale_logratio": 0.0424,
+      "flank_rot_dev_deg": 2.79,
+      "heading_err_deg": 0.67
+    },
+    {
+      "t": [
+        55.0,
+        58.0
+      ],
+      "err_pct": 0.32,
+      "err_flank_pct": 0.24,
+      "vo_jump": false,
+      "usable": false,
+      "reject": [
+        "no_two_sided_flank"
+      ],
+      "flank_scale_logratio": null,
+      "flank_rot_dev_deg": null,
+      "heading_err_deg": null
+    },
+    {
+      "t": [
+        56.0,
+        59.0
+      ],
+      "err_pct": 1.01,
+      "err_flank_pct": 1.23,
+      "vo_jump": false,
+      "usable": false,
+      "reject": [
+        "no_two_sided_flank"
+      ],
+      "flank_scale_logratio": null,
+      "flank_rot_dev_deg": null,
+      "heading_err_deg": null
+    }
+  ],
+  "gates": {
+    "overall": "PASS",
+    "warnings": [
+      "cam_height_rolling_10s_std_m",
+      "unidepth_vs_gps_scale_rel_diff"
+    ],
+    "failed": [
+      "cam_height_rolling_10s_std_m",
+      "unidepth_vs_gps_scale_rel_diff"
+    ],
+    "not_evaluated": [
+      "yaw_slope_abs_err",
+      "geocalib_focal_cv"
+    ],
+    "required_not_passed": [],
+    "n_pass": 23,
+    "checks": {
+      "black_border_fraction": {
+        "value": 0.0,
+        "op": "<=",
+        "threshold": 0.01,
+        "status": "pass"
+      },
+      "moving_gps_windows": {
+        "value": 6,
+        "op": ">=",
+        "threshold": 3,
+        "status": "pass",
+        "note": "enough GPS evidence to judge VO"
+      },
+      "dpvo_tracked_fraction": {
+        "value": 0.9825,
+        "op": ">=",
+        "threshold": 0.9,
+        "status": "pass",
+        "note": "moving 3 s segments within 25.0% of GPS and free of VO jumps"
+      },
+      "scale_gps_window_cv": {
+        "value": 0.1896,
+        "op": "<=",
+        "threshold": 0.2,
+        "status": "pass"
+      },
+      "gps_window_err_median_pct": {
+        "value": 8.26,
+        "op": "<=",
+        "threshold": 10.0,
+        "status": "pass"
+      },
+      "seg3s_err_median_pct": {
+        "value": 0.87,
+        "op": "<=",
+        "threshold": 10.0,
+        "status": "pass",
+        "note": "3 s ego-footprint horizon"
+      },
+      "seg3s_flank_err_median_pct": {
+        "value": 1.11,
+        "op": "<=",
+        "threshold": 10.0,
+        "status": "pass",
+        "note": "continuous GPS scale from the surrounding seconds, segment excluded"
+      },
+      "seg3s_flank_err_p90_pct": {
+        "value": 7.46,
+        "op": "<=",
+        "threshold": 15.0,
+        "status": "pass"
+      },
+      "usable_seg_count": {
+        "value": 45,
+        "op": ">=",
+        "threshold": 10,
+        "status": "pass",
+        "note": "3 s segments passing the flank quality gate (enough evidence)"
+      },
+      "usable_fraction": {
+        "value": 0.7895,
+        "op": ">=",
+        "threshold": 0.5,
+        "status": "pass",
+        "note": "share of moving 3 s segments usable for labels (yield)"
+      },
+      "usable_flank_err_median_pct": {
+        "value": 0.98,
+        "op": "<=",
+        "threshold": 10.0,
+        "status": "pass",
+        "note": "usable segments; usability never looks at the segment's own error"
+      },
+      "usable_flank_err_p90_pct": {
+        "value": 2.68,
+        "op": "<=",
+        "threshold": 15.0,
+        "status": "pass"
+      },
+      "usable_heading_err_median_deg": {
+        "value": 0.42,
+        "op": "<=",
+        "threshold": 3.0,
+        "status": "pass",
+        "note": "flank-to-flank course change, VO vs GPS"
+      },
+      "usable_heading_err_p90_deg": {
+        "value": 1.01,
+        "op": "<=",
+        "threshold": 5.0,
+        "status": "pass"
+      },
+      "heading_err_median_deg": {
+        "value": 0.29,
+        "op": "<=",
+        "threshold": 3.0,
+        "status": "pass"
+      },
+      "heading_err_max_deg": {
+        "value": 0.98,
+        "op": "<=",
+        "threshold": 5.0,
+        "status": "pass"
+      },
+      "yaw_slope_abs_err": {
+        "value": null,
+        "op": "<=",
+        "threshold": 0.1,
+        "status": "na",
+        "note": "NA unless GPS course change sums to >= 30.0 deg"
+      },
+      "plane_success_rate": {
+        "value": 1.0,
+        "op": ">=",
+        "threshold": 0.8,
+        "status": "pass"
+      },
+      "cam_height_min": {
+        "value": 1.679,
+        "op": ">=",
+        "threshold": 1.2,
+        "status": "pass"
+      },
+      "cam_height_max": {
+        "value": 1.679,
+        "op": "<=",
+        "threshold": 2.0,
+        "status": "pass"
+      },
+      "cam_height_frame_trimmed_std_m": {
+        "value": 0.106,
+        "op": "<=",
+        "threshold": 0.15,
+        "status": "pass"
+      },
+      "cam_height_half_clip_diff_m": {
+        "value": 0.076,
+        "op": "<=",
+        "threshold": 0.1,
+        "status": "pass"
+      },
+      "cam_height_rolling_10s_std_m": {
+        "value": 0.146,
+        "op": "<=",
+        "threshold": 0.1,
+        "status": "fail"
+      },
+      "height_source_disagreement": {
+        "value": 0.0292,
+        "op": "<=",
+        "threshold": 0.15,
+        "status": "pass",
+        "note": "UniDepth vs GPS-scaled VO triangulation; NA if UniDepth scale implausible"
+      },
+      "unidepth_vs_gps_scale_rel_diff": {
+        "value": 0.5697,
+        "op": "<=",
+        "threshold": 0.15,
+        "status": "fail",
+        "note": "NA if UniDepth scale implausible"
+      },
+      "horizon_foe_vs_plane_px": {
+        "value": 2.8,
+        "op": "<=",
+        "threshold": 15.0,
+        "status": "pass",
+        "note": "VO focus of expansion vs UniDepth ground-plane horizon"
+      },
+      "geocalib_focal_cv": {
+        "value": null,
+        "op": "<=",
+        "threshold": 0.03,
+        "status": "na",
+        "note": "GeoCalib datasets only"
+      }
+    },
+    "manual_checks": [
+      "Open <dataset>_horizon_20frames.jpg: the yellow (median plane) line must sit within +-15 px of the visible horizon / road vanishing point on the 20 tiles.",
+      "Open <dataset>_temporal_std.jpg: the DPVO crop line must lie above any static hood/dashboard band."
+    ]
+  }
+}

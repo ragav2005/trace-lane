@@ -184,3 +184,14 @@ def test_path_end_waits_for_distance_when_slow_or_stopped(tmp_path):
     assert g.path_end(0, 30.0, 10.0) == pytest.approx(8.0, abs=1e-6)
     assert g.path_end(0, 30.0, 7.0) is None
     assert g.path_end(int(4.0 * 15), 30.0, 10.0) is None  # 4 s + 6 s = 10 s > clip end (9.93 s)
+
+
+def test_recordings_meteor_sessions_and_bengaluru_drives():
+    from ego_labels import recordings
+    clips = ["1652937970859_c03", "1652937970859_c04", "REC_2020_10_10_22_00_00_F", "REC_2020_10_10_22_20_00_F",
+             "REC_2020_10_11_09_00_00_F"]
+    r = recordings(clips, 30.0)
+    assert r["1652937970859_c04"] == "1652937970859"
+    assert r["REC_2020_10_10_22_20_00_F"] == r["REC_2020_10_10_22_00_00_F"] == "REC_2020_10_10_22_00_00_F"
+    assert r["REC_2020_10_11_09_00_00_F"] == "REC_2020_10_11_09_00_00_F"
+    assert recordings(clips, None)["REC_2020_10_10_22_20_00_F"] == "REC_2020_10_10_22_20_00_F"
