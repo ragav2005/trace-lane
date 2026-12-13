@@ -190,18 +190,38 @@ class ClipGeometry:
     def path_end(self, i: int, path_m: float, max_s: float) -> float | None:
         """Time at which the car has driven ``path_m`` (GPS distance) from pose i; None if that takes longer
         than ``max_s``, runs past the clip, or the span [t_i, end] is not inside one run of usable segments."""
+        return self.path_check(i, path_m, max_s)[0]
+
+    def path_check(self, i: int, path_m: float, max_s: float) -> tuple[float | None, str]:
+        """(path end time, "") or (None, why): ``path_not_in_clip`` (the clip ends before the car has driven
+        ``path_m``), ``too_slow`` (longer than ``max_s``) or ``outside_usable`` (span not in usable segments)."""
         t0 = float(self.ts[i])
         d0 = float(np.interp(t0, self.gps_t, self.gps_cum))
         cum = np.maximum.accumulate(self.gps_cum)
         k = int(np.searchsorted(cum, d0 + path_m))
         if k >= len(cum):
-            return None
+            return None, "path_not_in_clip"
         a, b = k - 1, k  # interpolate the crossing inside GPS step [a, b]
         f = (d0 + path_m - cum[a]) / max(cum[b] - cum[a], 1e-9) if a >= 0 else 0.0
         t1 = float(self.gps_t[a] + f * (self.gps_t[b] - self.gps_t[a])) if a >= 0 else float(self.gps_t[0])
-        if t1 <= t0 or t1 - t0 > max_s or t1 > self.ts[-1] or not inside(self.usable, t0, t1):
-            return None
-        return t1
+        if t1 <= t0 or t1 > self.ts[-1]:
+            return None, "path_not_in_clip"
+        if t1 - t0 > max_s:
+            return None, "too_slow"
+        if not inside(self.usable, t0, t1):
+            return None, "outside_usable"
+        return t1, ""
+
+    def pitch_rate(self, i: int, half_s: float = 0.2) -> float:
+        """Camera pitch rate (deg/s, about the camera's x axis) over [t_i - half_s, t_i + half_s]: a speed
+        bump or a dip shows as a short spike."""
+        a = int(np.searchsorted(self.ts, self.ts[i] - half_s))
+        b = min(int(np.searchsorted(self.ts, self.ts[i] + half_s)), len(self.ts) - 1)
+        if b <= a:
+            return 0.0
+        R = self.poses[a][:3, :3].T @ self.poses[b][:3, :3]
+        rv = cv2.Rodrigues(R)[0].ravel()
+        return float(np.degrees(rv[0]) / (self.ts[b] - self.ts[a]))
 
     def labellable(self, path_m: float, max_s: float) -> list[int]:
         return [i for i in range(len(self.ts)) if self.path_end(i, path_m, max_s) is not None]
@@ -277,7 +297,9 @@ class ClipGeometry:
         hor = horizon_rows(self.n_up, self.K, self.W)
         above = raw & (np.arange(self.H)[:, None] < hor[None, :])
         n_raw = int(raw.sum())
-        return {"label": lab, "raw": raw, "polys": polys, "hor": hor, "scale": s,
+        n_u = np.asarray(self.n_up, dtype=float) / np.linalg.norm(self.n_up)
+        rise = float(0.5 * (left[-1] + right[-1]) @ n_u + self.h)  # path end above (+) the road plane under the car
+        return {"label": lab, "raw": raw, "polys": polys, "hor": hor, "scale": s, "path_rise_m": rise,
                 "raw_px": n_raw, "ego_px": int((lab == 1).sum()),
                 "raw_on_obstacle_frac": round(float((raw & obst).sum()) / n_raw, 4) if n_raw else None,
                 "above_horizon_px": int(above.sum())}
@@ -470,14 +492,11 @@ def recordings(clips: list[str], meteor_gap_min: float | None) -> dict[str, str]
     return out
 
 
-def cmd_build(a) -> None:
-    """Write virtual-camera images, ego label PNGs (1 ego / 0 not / 255 ignore) and manifest.csv for every
-    accepted clip's labellable frames, one every ``--stride`` poses. Chunks of one recording use that
-    recording's median camera height over its accepted chunks (rigid mount, as on METEOR)."""
-    lg = load_label_gates()
-    width, path_m, max_s, night = lg["ego_width_m"], lg["ego_path_m"], lg["ego_max_path_s"], lg["night_brightness_max"]
+def label_set(geometry: list[str]) -> tuple[list["ClipGeometry"], dict, dict]:
+    """Clips that may give labels, their recording and each accepted recording's median camera height.
+    Chunks of one recording share that median (rigid mount); METEOR recordings are sessions (P3)."""
     geoms, heights, disagree, dis_of = [], {}, {}, {}
-    for p in sorted(set(sum((glob.glob(x) for x in a.geometry), []))):
+    for p in sorted(set(sum((glob.glob(x) for x in geometry), []))):
         g = ClipGeometry(p)
         with open(g.report_json, encoding="utf-8") as fh:
             rep = json.load(fh)
@@ -500,66 +519,152 @@ def cmd_build(a) -> None:
         if ok:
             rec_h[r] = float(np.median(v))
     geoms = [g for g in geoms if rec_of[g.clip] in rec_h]
-    if not geoms:
-        raise SystemExit("no clip to label")
-    detector = YoloRoadUsers(a.detector, a.det_conf) if any(g.boxes is None for g in geoms) else None
-    os.makedirs(os.path.join(a.out, "images"), exist_ok=True)
-    os.makedirs(os.path.join(a.out, "labels"), exist_ok=True)
-    rows = []
-    n_tried = n_uphill = 0
     for g in geoms:
         g.h = rec_h[rec_of[g.clip]]
-        up0 = n_uphill
-        idxs = g.labellable(path_m, max_s)[::a.stride]
-        n0 = len(rows)
-        for i, frame in g.iter_frames(idxs):
-            lab = g.label(i, width, path_m, max_s, frame=frame, detector=detector)
-            if lab is None:
-                continue
-            n_tried += 1
-            if lab["above_horizon_px"] > 0:
-                # The 30 m path rises above the camera's local road plane (road starts to climb). The 3-D
-                # footprint is then legitimately above the flat-ground horizon, but Test 3 scores "ego above
-                # the horizon" as a sky error, so such frames are not used for training.
-                n_uphill += 1
-                continue
-            name = f"{g.dataset}_{g.clip}_{int(g.frame_idx[i]):06d}"
-            cv2.imwrite(os.path.join(a.out, "images", name + ".jpg"), frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
-            cv2.imwrite(os.path.join(a.out, "labels", name + ".png"), lab["label"])
-            b = brightness(frame, g.valid)
-            rows.append({"name": name, "dataset": g.dataset, "clip": g.clip, "recording": rec_of[g.clip],
-                         "frame": int(g.frame_idx[i]), "t_s": round(float(g.ts[i]), 2),
-                         "condition": "night" if b <= night else "day", "height_m": round(g.h, 3),
-                         "ego_px": lab["ego_px"], "raw_px": lab["raw_px"],
-                         "raw_on_obstacle_frac": lab["raw_on_obstacle_frac"],
-                         # ground horizon is a straight image line: its rows at the first and last column
-                         "hor_row_left": round(float(lab["hor"][0]), 2), "hor_row_right": round(float(lab["hor"][-1]), 2)})
-        print(f"{g.clip}: {len(rows) - n0} frames (height {g.h:.2f} m)"
-              + (f"; {n_uphill - up0} skipped, path above the flat-ground horizon (uphill)" if n_uphill > up0 else ""))
-    if n_tried and n_uphill > MAX_UPHILL_FRAC * n_tried:
-        raise SystemExit(f"{n_uphill}/{n_tried} frames have the path above the ground horizon: more than hills "
+    return geoms, rec_of, rec_h
+
+
+def _write_atomic(path: str, write) -> None:
+    with open(path + ".part", "w", newline="", encoding="utf-8") as fh:
+        write(fh)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(path + ".part", path)
+
+
+def clip_done(out: str, clip: str) -> bool:
+    """A clip is finished when its stats JSON (written last) parses."""
+    try:
+        with open(os.path.join(out, "clips", clip + ".json"), encoding="utf-8") as fh:
+            json.load(fh)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def build_clip(g: "ClipGeometry", rec: str, out: str, stride: int, detector, lg: dict) -> dict:
+    """Label one clip: images, label PNGs, ``clips/<clip>.csv`` rows and ``clips/<clip>.json`` frame counts
+    by reason (the JSON is the done marker, so a hard stop redoes the clip)."""
+    width, path_m, max_s, night = lg["ego_width_m"], lg["ego_path_m"], lg["ego_max_path_s"], lg["night_brightness_max"]
+    cand = list(range(0, len(g.ts), stride))
+    stats = {"clip": g.clip, "dataset": g.dataset, "recording": rec, "height_m": round(g.h, 3),
+             "frames_at_stride": len(cand), "path_not_in_clip": 0, "too_slow": 0, "outside_usable": 0,
+             "no_scale": 0, "unreadable": 0, "uphill_above_horizon": 0, "written": 0, "written_no_ego_px": 0}
+    idxs = []
+    for i in cand:
+        t1, why = g.path_check(i, path_m, max_s)
+        if t1 is None:
+            stats[why] += 1
+        else:
+            idxs.append(i)
+    rows, seen = [], set()
+    for i, frame in g.iter_frames(idxs):
+        seen.add(i)
+        lab = g.label(i, width, path_m, max_s, frame=frame, detector=detector)
+        if lab is None:
+            stats["no_scale"] += 1
+            continue
+        if lab["above_horizon_px"] > 0:
+            # The path rises above the camera's local road plane (road starts to climb): the footprint is
+            # then legitimately above the flat-ground horizon, but scored as a sky error, so not used.
+            stats["uphill_above_horizon"] += 1
+            continue
+        name = f"{g.dataset}_{g.clip}_{int(g.frame_idx[i]):06d}"
+        cv2.imwrite(os.path.join(out, "images", name + ".jpg"), frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        cv2.imwrite(os.path.join(out, "labels", name + ".png"), lab["label"])
+        b = brightness(frame, g.valid)
+        stats["written"] += 1
+        stats["written_no_ego_px"] += lab["ego_px"] == 0
+        rows.append({"name": name, "dataset": g.dataset, "clip": g.clip, "recording": rec,
+                     "frame": int(g.frame_idx[i]), "t_s": round(float(g.ts[i]), 2),
+                     "condition": "night" if b <= night else "day", "brightness": round(b, 1),
+                     "height_m": round(g.h, 3), "ego_px": lab["ego_px"], "raw_px": lab["raw_px"],
+                     "raw_on_obstacle_frac": lab["raw_on_obstacle_frac"],
+                     "path_rise_m": round(lab["path_rise_m"], 3), "pitch_rate_dps": round(g.pitch_rate(i), 2),
+                     # ground horizon is a straight image line: its rows at the first and last column
+                     "hor_row_left": round(float(lab["hor"][0]), 2), "hor_row_right": round(float(lab["hor"][-1]), 2)})
+    stats["unreadable"] = len(idxs) - len(seen)
+    _write_atomic(os.path.join(out, "clips", g.clip + ".csv"),
+                  lambda fh: (w := csv.DictWriter(fh, fieldnames=MANIFEST_COLS), w.writeheader(), w.writerows(rows)))
+    _write_atomic(os.path.join(out, "clips", g.clip + ".json"), lambda fh: json.dump(stats, fh, indent=1))
+    return stats
+
+
+MANIFEST_COLS = ["name", "dataset", "clip", "recording", "frame", "t_s", "condition", "brightness", "height_m",
+                 "ego_px", "raw_px", "raw_on_obstacle_frac", "path_rise_m", "pitch_rate_dps",
+                 "hor_row_left", "hor_row_right"]
+
+
+def cmd_build(a) -> None:
+    """Write virtual-camera images, ego label PNGs (1 ego / 0 not / 255 ignore) for every accepted clip's
+    labellable frames, one every ``--stride`` poses. ``--shard K N`` labels every N-th clip from K, so
+    several processes can share the work; finished clips are skipped. When every clip is done, ``merge``
+    writes manifest.csv."""
+    lg = load_label_gates()
+    geoms, rec_of, _ = label_set(a.geometry)
+    if not geoms:
+        raise SystemExit("no clip to label")
+    k, n = getattr(a, "shard", (0, 1))
+    mine = [g for j, g in enumerate(geoms) if j % n == k and not clip_done(a.out, g.clip)]
+    print(f"shard {k}/{n}: {len(mine)} clips to label ({sum(clip_done(a.out, g.clip) for g in geoms)} of "
+          f"{len(geoms)} already done)")
+    for d in ("images", "labels", "clips"):
+        os.makedirs(os.path.join(a.out, d), exist_ok=True)
+    detector = YoloRoadUsers(a.detector, a.det_conf) if any(g.boxes is None for g in mine) else None
+    for g in mine:
+        st = build_clip(g, rec_of[g.clip], a.out, a.stride, detector, lg)
+        print(f"{g.clip}: {st['written']} frames (height {g.h:.2f} m)"
+              + (f"; {st['uphill_above_horizon']} skipped, path above the flat-ground horizon (uphill)"
+                 if st["uphill_above_horizon"] else ""), flush=True)
+    if all(clip_done(a.out, g.clip) for g in geoms):
+        merge(a.out, [g.clip for g in geoms], a.seed)
+    else:
+        print("other clips are still running: run `merge` when every shard has finished")
+
+
+def merge(out: str, clips: list[str], seed: int = 0) -> list[dict]:
+    """manifest.csv from the per-clip files, the uphill bug check and a 20-frame look sheet."""
+    rows, stats = [], []
+    for c in clips:
+        with open(os.path.join(out, "clips", c + ".csv"), encoding="utf-8") as fh:
+            rows += list(csv.DictReader(fh))
+        with open(os.path.join(out, "clips", c + ".json"), encoding="utf-8") as fh:
+            stats.append(json.load(fh))
+    n_up = sum(s["uphill_above_horizon"] for s in stats)
+    n_tried = n_up + sum(s["written"] for s in stats)
+    if n_tried and n_up > MAX_UPHILL_FRAC * n_tried:
+        raise SystemExit(f"{n_up}/{n_tried} frames have the path above the ground horizon: more than hills "
                          f"explain (> {MAX_UPHILL_FRAC:.0%}); look for a pose or plane bug before continuing")
-    with open(os.path.join(a.out, "manifest.csv"), "w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
-        w.writeheader()
-        w.writerows(rows)
+    if not rows:
+        raise SystemExit("no labelled frame")
+    _write_atomic(os.path.join(out, "manifest.csv"),
+                  lambda fh: (w := csv.DictWriter(fh, fieldnames=MANIFEST_COLS), w.writeheader(), w.writerows(rows)))
     # a quick look: 20 random frames, green = ego, grey = ignore
-    pick = random.Random(a.seed).sample(rows, min(20, len(rows)))
+    pick = random.Random(seed).sample(rows, min(20, len(rows)))
     tiles = []
     for r in pick:
-        img = cv2.imread(os.path.join(a.out, "images", r["name"] + ".jpg"))
-        lab = cv2.imread(os.path.join(a.out, "labels", r["name"] + ".png"), cv2.IMREAD_UNCHANGED)
+        img = cv2.imread(os.path.join(out, "images", r["name"] + ".jpg"))
+        lab = cv2.imread(os.path.join(out, "labels", r["name"] + ".png"), cv2.IMREAD_UNCHANGED)
         img[lab == 1] = (0.55 * img[lab == 1] + 0.45 * np.array([0, 255, 0])).astype(np.uint8)
         img[lab == IGNORE] = (0.5 * img[lab == IGNORE] + 0.5 * 128).astype(np.uint8)
         cv2.putText(img, f"{r['clip']} f{r['frame']}", (6, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
         tiles.append(cv2.resize(img, (img.shape[1] // 2, img.shape[0] // 2), interpolation=cv2.INTER_AREA))
     while len(tiles) % 4:
         tiles.append(np.zeros_like(tiles[0]))
-    cv2.imwrite(os.path.join(a.out, "sheet.jpg"), np.vstack([np.hstack(tiles[k:k + 4]) for k in range(0, len(tiles), 4)]),
+    cv2.imwrite(os.path.join(out, "sheet.jpg"), np.vstack([np.hstack(tiles[k:k + 4]) for k in range(0, len(tiles), 4)]),
                 [cv2.IMWRITE_JPEG_QUALITY, 88])
     n_day = sum(r["condition"] == "day" for r in rows)
-    print(f"\n{len(rows)} labelled frames ({n_day} day / {len(rows) - n_day} night) from {len(geoms)} clips -> {a.out} "
-          f"(look at {a.out}/sheet.jpg)")
+    print(f"\n{len(rows)} labelled frames ({n_day} day / {len(rows) - n_day} night) from {len(clips)} clips -> {out} "
+          f"(look at {out}/sheet.jpg)")
+    return rows
+
+
+def cmd_merge(a) -> None:
+    geoms, _, _ = label_set(a.geometry)
+    missing = [g.clip for g in geoms if not clip_done(a.out, g.clip)]
+    if missing:
+        raise SystemExit(f"{len(missing)} clips not labelled yet, e.g. {missing[:3]}")
+    merge(a.out, [g.clip for g in geoms], a.seed)
 
 
 MAX_UPHILL_FRAC = 0.25  # [est.] above this share, path-above-horizon is treated as a bug, not as hills
@@ -612,10 +717,15 @@ def main() -> None:
     b.add_argument("--detector", default="yolo11m.pt", help="YOLO11 weights for road users where a dataset has no boxes")
     b.add_argument("--det-conf", type=float, default=0.25)
     b.add_argument("--seed", type=int, default=0)
+    b.add_argument("--shard", type=int, nargs=2, default=[0, 1], metavar=("K", "N"))
+    m = sub.add_parser("merge")
+    m.add_argument("--geometry", nargs="+", required=True)
+    m.add_argument("--out", required=True)
+    m.add_argument("--seed", type=int, default=0)
     s = sub.add_parser("score")
     s.add_argument("--csv", required=True)
     a = ap.parse_args()
-    {"audit": cmd_audit, "build": cmd_build, "score": cmd_score}[a.cmd](a)
+    {"audit": cmd_audit, "build": cmd_build, "merge": cmd_merge, "score": cmd_score}[a.cmd](a)
 
 
 if __name__ == "__main__":

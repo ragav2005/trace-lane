@@ -285,3 +285,46 @@
   - Bengaluru now has 4 of 7 drives accepted. Per-drive reasons are in `results/p3.json` (`bengaluru.drives`).
 - **Results:** `results/p3.json` (gates, per-session heights with the bootstrap standard error of each median, per-drive Bengaluru verdicts) and `results/p3_clips.csv` (one row per clip or chunk: accepted, usable seconds, failed checks, height). Built by `labelling/p3_geometry.py summary` from the reports.
 - **P3 closed:** Gate 1 PASS, Gate 2 FAILED as worded and resolved by the owner's session-median decision, Gate 3 PASS.
+
+## P4 Ego-lane labels (audit design fixed before any frame is drawn)
+- **Labels are the P1 method, unchanged, on the P3 label set:** ego = the next 30 m driven (reached within 10 s, the whole span inside usable segments), 1.8 m wide, every third pose (5 fps). This replaces the plan's "3–40 m, 3 s horizon" (owner, P1).
+  - Height: METEOR uses each session's median, Bengaluru each drive's median (P3 owner decision).
+  - Road users and the ego bonnet are ignore (255): METEOR's boxes, YOLO11m on Bengaluru.
+  - Frames whose path rises above the flat-ground horizon (uphill) are dropped, as in P1.
+- **Plan items covered by the P1 design:**
+  - Weight PNGs: not written. Ignore (255) is the zero weight; every other pixel has weight 1.
+  - Geometric negatives: every non-strip pixel is 0 (not ego).
+  - Speed filter: the 10 s limit on the 30 m path (mean ≥ 3 m/s).
+  - No turn filter: the strip follows the curve of the driven path.
+- **The build runs in shards and resumes:** `ego_labels.py build --shard K N`. A clip is done when its frame-count JSON (written last) parses, so a stop redoes at most the clips in progress. `merge` writes `manifest.csv`.
+- **Rejection report (`p4_labels.py report` → `results/p4.json`):**
+  - Clip level: for each P3 check, the share of candidate time failing it. A clip can fail several checks.
+  - Frame level, over the accepted clips' frames at 5 fps: path not completed in the clip, too slow, outside usable segments, no scale, unreadable, uphill.
+- **Horizon gate:** every label PNG is checked against its frame's ground horizon (manifest rows). Any ego pixel above it fails.
+- **Audit, set before drawing:** 100 frames, 70 day / 30 night (`p4_label_audit`), plus 20 slope/bump frames.
+  - Night is oversampled against its 11% share of the hours, so the gate reads night errors too. The ≥ 90 on road and ≤ 3 on a vehicle per 100 thresholds are P1's frozen values.
+  - Within a condition, clips take turns in a seeded shuffled order, with frames ≥ 1 s apart in a clip.
+  - Slope/bump frames: the 10 with the largest |rise of the path end above the road plane under the car| and the 10 with the largest |camera pitch rate| over ±0.2 s, one per clip.
+  - Slope/bump gate: the strip follows the road on ≥ 90% (18 of 20). The plan gives no number, so this uses the main gate's 90%.
+  - The audit redraws each label from geometry and checks that it matches the saved PNG. The sheet shows the saved PNG.
+- **Runs on dev-cpu:** the data disk moved from train-l4 to dev-cpu. Labelling needs no GPU: METEOR uses dataset boxes, and YOLO11m on 28 Bengaluru chunks runs on CPU.
+- **P4 label set:** 49,182 frames (5 fps) from 285 clips (257 METEOR, 28 Bengaluru chunks) in 31 recordings; 45,610 METEOR, 3,572 Bengaluru.
+  - Accepted clips give 58% of their frames as labels. The rest: 31% outside usable segments, 8% path not completed in the clip, 3% too slow, 0.1% uphill.
+  - 516 frames have no ego pixel left (a road user covers the whole strip). They are kept: every other pixel is a correct "not ego".
+- **Horizon gate PASS:** 0 of 49,182 labels has an ego pixel above the horizon.
+- **Ego audit PASS (owner's marks):** on road 98/98, on a vehicle 0/98.
+  - Not scored: #28 and #73 have no ego pixels.
+  - Owner notes: 10 frames with an irregular (jagged) strip outline and 3 with a small label, all on road. The jagged edges are frame-to-frame pose noise in the path; this is label noise at the strip boundary, not a wrong label.
+- **Slope/bump audit PASS:** the strip follows the road on 19/19 (slope 9/9, bump 10/10).
+  - Not scored: #109, which has no ego pixel. Same rule as the main set, applied to these frames when scoring; the owner had marked it 1.
+  - All 10 slope frames are descents or dips: uphill frames are already removed by the horizon rule, so climbs are not audited.
+- **Finding: the brightness day/night tag (frozen P1 threshold, mean grey ≤ 70) is unreliable.** On the audit sheets, by eye, about 1 in 4 main frames carries the wrong tag:
+  - streetlit or headlit night scenes are tagged day (e.g. #1, #8, #21, #74);
+  - dark daytime scenes (rain, underpasses, a wiper or dashboard reflection) are tagged night (e.g. #12, #19, #85, #92).
+  - The overall audit is unaffected: every judged frame is on road. But the per-condition split here, the label set's 43,747 day / 5,435 night, and P2's 9.23 h day / 2.35 h night are brightness splits, not true day/night.
+  - METEOR file names do not fix it either: some clock times contradict the scene under both local time and UTC.
+  - To settle before P5 stratifies the hand-labelled frames by condition.
+- **P4 closed:** horizon PASS, ego audit PASS, slope/bump audit PASS, rejection report in `results/p4.json`.
+- **Owner's audit marks are versioned** as `results/p4_audit.csv`; the open day/night issue is also recorded in `results/p4.json` (`known_issues`).
+- **Repo clean-up:** removed four day-1 exploration scripts that nothing uses (`fetch_p1_samples.py`, `inspect_day1.py`, `inspect_meteor_tracks.py`, `p1_metadata_audit.py`). Their findings are recorded in the P1 and P2 entries, and the code remains in git history.
+

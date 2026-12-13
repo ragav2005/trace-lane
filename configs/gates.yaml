@@ -180,3 +180,9 @@ data_selection:                        # P2 (not frozen): which source video may
   holdout_window_min: 20               # owner: no training clip starts within this many minutes of an evaluation clip
   meteor_recording_gap_min: 30         # owner (P3): a METEOR session = one rigid mount; labels use its median height
   bengaluru_extra_drives: [1654006195191, 1654007317545, 1654507149598, 1658384924059]   # owner: added in P3
+p4_label_audit:                        # P4: set before the audit frames were drawn
+  frames_day: 70                       # main audit, stratified by condition (night oversampled: 0.30 of 2.71 h)
+  frames_night: 30
+  slope_frames: 10                     # largest |path rise| over the 30 m path, one per clip
+  bump_frames: 10                      # largest |camera pitch rate| (speed bumps, dips), one per clip
+  min_follows_road_fraction: 0.9       # slope + bump frames whose strip follows the road
