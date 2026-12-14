@@ -2,18 +2,69 @@ import argparse
 import glob
 import io
 import os
+import time
+import urllib.request
 import zipfile
+
+METEOR_URL = "https://huggingface.co/datasets/XijunWang/METEOR/resolve/main/"
+METEOR_CHUNKS = ["chunk_aa", "chunk_ab", "chunk_ac", "chunk_ad", "chunk_ae"]
+
+
+class HttpRangeFile:
+    """Read-only, seekable view of a remote file through HTTP range requests, with a read-ahead block,
+    so a zip member can be read without downloading the whole archive part."""
+
+    def __init__(self, url: str, block: int = 8 << 20, retries: int = 5) -> None:
+        self.url, self.block, self.retries = url, block, retries
+        req = urllib.request.Request(url, method="HEAD")
+        with self._open(req) as r:
+            self.size = int(r.headers["Content-Length"])
+        self.pos, self.buf_start, self.buf = 0, 0, b""
+
+    def _open(self, req):
+        for k in range(self.retries):
+            try:
+                return urllib.request.urlopen(req, timeout=60)
+            except OSError:
+                if k == self.retries - 1:
+                    raise
+                time.sleep(2 ** k)
+
+    def seek(self, off: int, whence: int = io.SEEK_SET) -> int:
+        self.pos = off if whence == io.SEEK_SET else (self.pos + off if whence == io.SEEK_CUR else self.size + off)
+        return self.pos
+
+    def read(self, n: int) -> bytes:
+        n = min(n, self.size - self.pos)
+        if n <= 0:
+            return b""
+        end = self.pos + n
+        if not (self.buf_start <= self.pos and end <= self.buf_start + len(self.buf)):
+            stop = min(self.size, self.pos + max(n, self.block)) - 1
+            req = urllib.request.Request(self.url, headers={"Range": f"bytes={self.pos}-{stop}"})
+            with self._open(req) as r:
+                data = r.read()
+            if len(data) != stop - self.pos + 1:
+                raise OSError(f"short range read from {self.url}: {len(data)} of {stop - self.pos + 1} bytes")
+            self.buf_start, self.buf = self.pos, data
+        out = self.buf[self.pos - self.buf_start:end - self.buf_start]
+        self.pos = end
+        return out
+
+    def close(self) -> None:
+        self.buf = b""
 
 
 class SplitArchiveReader(io.RawIOBase):
     """Seekable read-only stream over split archive parts (chunk_aa, chunk_ab, ...)."""
 
     def __init__(self, chunk_paths: list[str]) -> None:
+        """``chunk_paths``: local files or http(s) URLs (read by range requests)."""
         if not chunk_paths:
             raise FileNotFoundError("No chunk_* files found.")
         self.paths = chunk_paths
-        self.files = [open(p, "rb") for p in chunk_paths]
-        self.sizes = [os.path.getsize(p) for p in chunk_paths]
+        self.files = [HttpRangeFile(p) if p.startswith(("http://", "https://")) else open(p, "rb") for p in chunk_paths]
+        self.sizes = [f.size if isinstance(f, HttpRangeFile) else os.path.getsize(p) for f, p in zip(self.files, chunk_paths)]
         self.offsets = [0]
         for sz in self.sizes:
             self.offsets.append(self.offsets[-1] + sz)
@@ -82,15 +133,62 @@ class SplitArchiveReader(io.RawIOBase):
         super().close()
 
 
+def chunk_sources(chunk_glob: str) -> list[str]:
+    """Local chunk files, or the Hugging Face copy (read by range requests) when ``chunk_glob`` is 'remote'."""
+    return [METEOR_URL + c for c in METEOR_CHUNKS] if chunk_glob == "remote" else sorted(glob.glob(chunk_glob))
+
+
+def extract_clips(chunks: list[str], clips: list[str], raw_dir: str, log=print) -> dict[str, str]:
+    """Unpack the videos of ``clips`` into ``raw_dir`` (archive directory read once). Each video is written
+    to ``.part``, size-checked against the archive and then renamed, so a stop never leaves a short video.
+    Returns clip -> "on_disk" | "unpacked" | "not_in_archive"."""
+    out = {}
+    todo = []
+    for c in clips:
+        dst = os.path.join(raw_dir, c + ".MP4")
+        if os.path.exists(dst) and os.path.getsize(dst) > 0:
+            out[c] = "on_disk"
+        else:
+            todo.append(c)
+    if not todo:
+        return out
+    stream = SplitArchiveReader(chunks)
+    try:
+        with zipfile.ZipFile(stream) as zf:
+            by = {os.path.splitext(os.path.basename(i.filename))[0]: i for i in zf.infolist()
+                  if i.filename.lower().endswith(".mp4")}
+            os.makedirs(raw_dir, exist_ok=True)
+            for k, c in enumerate(todo, 1):
+                m = by.get(c)
+                if m is None:
+                    out[c] = "not_in_archive"
+                    log(f"[{k}/{len(todo)}] {c}: not in the archive")
+                    continue
+                dst = os.path.join(raw_dir, c + ".MP4")
+                tmp = dst + ".part"
+                with zf.open(m) as src, open(tmp, "wb") as fh:
+                    for b in iter(lambda: src.read(1 << 22), b""):
+                        fh.write(b)
+                if os.path.getsize(tmp) != m.file_size:
+                    os.remove(tmp)
+                    raise SystemExit(f"{c}: unpacked size differs from the archive; removed")
+                os.replace(tmp, dst)
+                out[c] = "unpacked"
+                log(f"[{k}/{len(todo)}] {c}: unpacked ({m.file_size / 2**20:.0f} MiB)")
+    finally:
+        stream.close()
+    return out
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Inspect and extract METEOR files directly from split chunks.")
-    parser.add_argument("--chunk-glob", default="data/raw/meteor/chunk_*", help="Glob pattern for split chunks.")
+    parser.add_argument("--chunk-glob", default="data/raw/meteor/chunk_*", help="Glob pattern for split chunks, or 'remote' to read the Hugging Face copy by range requests.")
     parser.add_argument("--out-dir", default="data/raw/meteor/extracted", help="Destination directory.")
     parser.add_argument("--extract-p1", action="store_true", help="Extract all XMLs/metadata + 1 sample mp4 clip.")
     parser.add_argument("--clips", nargs="+", default=None, help="Extract only these mp4 clips (by name stem, e.g. REC_2020_09_09_19_43_02_F).")
     args = parser.parse_args()
 
-    chunks = sorted(glob.glob(args.chunk_glob))
+    chunks = chunk_sources(args.chunk_glob)
     print(f"Found {len(chunks)} chunks: {[os.path.basename(c) for c in chunks]}")
 
     stream = SplitArchiveReader(chunks)

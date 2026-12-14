@@ -28,15 +28,22 @@ WIDTH_M = {"Car": 1.75, "Truck": 2.5, "Bus": 2.6, "Van": 1.9, "MotorizedTricycle
 F_PX, CX = 1000.0, 959.5
 
 
-def screen_clip(zip_path: str, stride: int = 3, fps: float = 30.0, min_dur: float = 1.5, max_z: float = 40.0,
-                min_toward: float = 2.0, min_right_m: float = 0.9) -> dict:
-    clip = os.path.basename(zip_path)[:-4]
+def oncoming_tracks(zip_path: str, stride: int = 3, fps: float = 30.0, min_dur: float = 1.5, max_z: float = 40.0,
+                    min_toward: float = 2.0) -> list[tuple[float, float, float]] | None:
+    """Tracks coming toward the car: (first s, last s, median lateral offset m, + = right). None if the
+    clip's GPS cannot be read."""
+    r = _screen(zip_path, stride, fps, min_dur, max_z, min_toward)
+    return None if r is None else r[0]
+
+
+def _screen(zip_path, stride, fps, min_dur, max_z, min_toward):
+    """(oncoming tracks, number of vehicle tracks within max_z) or None."""
     try:
         t_gps, xyz = clip_gps(zip_path)
-    except Exception as e:  # noqa: BLE001 -- one unreadable clip must not stop the screen
-        return {"clip": clip, "error": str(e)}
+    except Exception:  # noqa: BLE001 -- one unreadable clip must not stop the screen
+        return None
     if len(t_gps) < 5:
-        return {"clip": clip, "oncoming_right": 0, "oncoming_left": 0, "tracks": 0}
+        return [], 0
     cum = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(xyz, axis=0), axis=1))])
     zf = zipfile.ZipFile(zip_path)
     by_idx = sorted((int(m.group(1)), n) for n in zf.namelist() if (m := _FRAME.search(n)))
@@ -51,7 +58,7 @@ def screen_clip(zip_path: str, stride: int = 3, fps: float = 30.0, min_dur: floa
             if z > max_z:
                 continue
             tracks.setdefault(o["track"], []).append((idx / fps, z, ((x0 + x1) / 2 - CX) * z / F_PX))
-    right = left = 0
+    out = []
     for pts in tracks.values():
         a = np.array(pts)
         if len(a) < 4 or a[-1, 0] - a[0, 0] < min_dur:
@@ -61,10 +68,21 @@ def screen_clip(zip_path: str, stride: int = 3, fps: float = 30.0, min_dur: floa
         v_ego = (np.interp(t1, t_gps, cum) - np.interp(t0, t_gps, cum)) / (t1 - t0)
         if closing - v_ego < min_toward:
             continue
-        x = float(np.median(a[:, 2]))
-        right += x > min_right_m
-        left += x < -min_right_m
-    return {"clip": clip, "oncoming_right": int(right), "oncoming_left": int(left), "tracks": len(tracks)}
+        out.append((float(t0), float(t1), float(np.median(a[:, 2]))))
+    return out, len(tracks)
+
+
+def screen_clip(zip_path: str, stride: int = 3, fps: float = 30.0, min_dur: float = 1.5, max_z: float = 40.0,
+                min_toward: float = 2.0, min_right_m: float = 0.9) -> dict:
+    clip = os.path.basename(zip_path)[:-4]
+    r = _screen(zip_path, stride, fps, min_dur, max_z, min_toward)
+    if r is None:
+        return {"clip": clip, "error": "unreadable GPS"}
+    tr, n_tracks = r
+    if not n_tracks and not tr:
+        return {"clip": clip, "oncoming_right": 0, "oncoming_left": 0, "tracks": 0}
+    return {"clip": clip, "oncoming_right": sum(x > min_right_m for _, _, x in tr),
+            "oncoming_left": sum(x < -min_right_m for _, _, x in tr), "tracks": n_tracks}
 
 
 def main() -> None:

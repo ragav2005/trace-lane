@@ -186,3 +186,19 @@ p4_label_audit:                        # P4: set before the audit frames were dr
   slope_frames: 10                     # largest |path rise| over the 30 m path, one per clip
   bump_frames: 10                      # largest |camera pitch rate| (speed bumps, dips), one per clip
   min_follows_road_fraction: 0.9       # slope + bump frames whose strip follows the road
+p5_hand_labels:                        # P5: fixed before any frame is drawn
+  quotas:
+    val:  {day: 37, night: 11, dusk: 2}
+    test: {day: 140, night: 50, dusk: 10}
+  min_oncoming_frames: 60              # plan: at least 60 of the 250 frames with oncoming traffic (owner's flag)
+  oncoming_share_in_order: 0.35        # share of oncoming-screened candidates in the draw order (margin over 60/250)
+  frame_step_s: 5.0                    # candidate frames this far apart in a clip
+  future_s: 2.0                        # the "2 s later" view must exist
+  exclude_gap_s: 10.0                  # plan: nothing within +-10 frames; P1 used 10 s around earlier eval frames
+  per_clip: 2                          # at most this many frames of one clip in the draw order
+  val_block_clips: 5                   # val/test split by blocks of consecutive held-out clips
+  val_block_share: 0.2
+  reserve: 2                           # draw order holds reserve x the quota (skips are replaced in order)
+  seed: 5
+  agreement_frames: 30                 # blind relabel (owner only; no second labeller)
+  min_agreement_iou: {road: 0.85, ego: 0.75, opposite: 0.70}

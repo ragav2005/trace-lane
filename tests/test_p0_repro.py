@@ -41,9 +41,9 @@ def test_seeded_dummy_run_reproducible():
 
 
 def test_lockbox_isolation():
-    training_dir = Path("training")
-    for py_file in training_dir.rglob("*.py"):
-        content = py_file.read_text(encoding="utf-8")
-        assert "lockbox" not in content.lower(), (
-            f"Lockbox reference forbidden inside training code: {py_file}"
-        )
+    """Training code has no path to the test set: neither the lockbox nor the P5 test folder it came from."""
+    root = Path(__file__).resolve().parent.parent
+    for py_file in (root / "training").rglob("*.py"):
+        content = py_file.read_text(encoding="utf-8").lower()
+        for word in ("lockbox", "p5_test"):
+            assert word not in content, f"test-set reference forbidden inside training code: {py_file} ({word})"

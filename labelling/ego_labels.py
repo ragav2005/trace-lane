@@ -275,7 +275,12 @@ class ClipGeometry:
             poly = box_polygon(box, self.lens, self.pitch, self.K)
             if poly is None:
                 continue
-            cv2.fillPoly(hood if name in NOT_OBSTACLE else obst, [poly], 1)
+            if name in NOT_OBSTACLE:
+                # METEOR's EgoVehicle box is a loose rectangle round the bonnet in the source image; mapped into
+                # the virtual view it covers visible road in front of the car. The bonnet itself is below the
+                # bottom crop (rows[1]), so the box is not used: ``hood`` stays empty.
+                continue
+            cv2.fillPoly(obst, [poly], 1)
             polys.append((name, poly))
         return obst.astype(bool), hood.astype(bool), polys
 

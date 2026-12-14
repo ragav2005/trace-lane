@@ -1,0 +1,125 @@
+{
+ "hand_labels": {
+  "val": {
+   "labelled": {
+    "day": 37,
+    "night": 11,
+    "dusk": 2
+   },
+   "quotas": {
+    "day": 37,
+    "night": 11,
+    "dusk": 2
+   },
+   "exhausted": [],
+   "complete": true,
+   "oncoming": 31,
+   "skipped": {}
+  },
+  "test": {
+   "labelled": {
+    "day": 140,
+    "night": 50,
+    "dusk": 7
+   },
+   "quotas": {
+    "day": 140,
+    "night": 50,
+    "dusk": 10
+   },
+   "exhausted": [
+    "dusk"
+   ],
+   "complete": true,
+   "oncoming": 90,
+   "skipped": {
+    "test_062_REC_2020_10_11_23_55_20_F_000630": "no road visible",
+    "test_096_REC_2020_10_11_23_54_20_F_001680": "no road visible",
+    "test_057_REC_2021_01_28_21_59_19_F_000330": "car stopped on the shoulder",
+    "test_127_REC_2021_01_04_03_03_19_F_001380": "car park and driveways",
+    "test_134_REC_2021_01_30_00_08_28_F_001680": "car park and driveways",
+    "test_137_REC_2021_01_30_00_04_38_F_000180": "car park and driveways",
+    "test_146_REC_2021_01_04_03_01_54_F_000180": "car park and driveways",
+    "test_319_REC_2020_09_08_05_46_54_F_000030": "car stopped and parked",
+    "test_387_REC_2020_09_08_04_25_57_F_000930": "car stopped and parked",
+    "test_389_REC_2020_09_08_04_25_57_F_001230": "car stopped and parked",
+    "test_382_REC_2020_09_08_04_25_39_F_000030": "fuel station"
+   }
+  },
+  "oncoming_total": 121,
+  "min_oncoming": 60,
+  "oncoming_ok": true
+ },
+ "agreement": {
+  "frames": 30,
+  "skipped_in_repeat": 0,
+  "oncoming_flag_agree": "29/30",
+  "mean_iou_by_condition": {
+   "day": {
+    "road": {
+     "frames": 20,
+     "mean_iou": 0.925
+    },
+    "ego": {
+     "frames": 17,
+     "mean_iou": 0.709
+    },
+    "opposite": {
+     "frames": 8,
+     "mean_iou": 0.718
+    }
+   },
+   "dusk": {
+    "road": {
+     "frames": 2,
+     "mean_iou": 0.949
+    },
+    "ego": {
+     "frames": 2,
+     "mean_iou": 0.807
+    },
+    "opposite": {
+     "frames": 2,
+     "mean_iou": 0.818
+    }
+   },
+   "night": {
+    "road": {
+     "frames": 8,
+     "mean_iou": 0.893
+    },
+    "ego": {
+     "frames": 8,
+     "mean_iou": 0.88
+    },
+    "opposite": {
+     "frames": 5,
+     "mean_iou": 0.577
+    }
+   }
+  },
+  "kind": "self-agreement (one labeller, blind relabel in a later session)",
+  "road": {
+   "frames": 30,
+   "mean_iou": 0.918,
+   "min_iou": 0.687,
+   "threshold": 0.85,
+   "result": "PASS"
+  },
+  "ego": {
+   "frames": 27,
+   "mean_iou": 0.767,
+   "min_iou": 0.138,
+   "threshold": 0.75,
+   "result": "PASS"
+  },
+  "opposite": {
+   "frames": 15,
+   "mean_iou": 0.684,
+   "min_iou": 0.417,
+   "threshold": 0.7,
+   "result": "FAIL"
+  },
+  "result": "FAIL"
+ }
+}

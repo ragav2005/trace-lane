@@ -328,3 +328,44 @@
 - **Owner's audit marks are versioned** as `results/p4_audit.csv`; the open day/night issue is also recorded in `results/p4.json` (`known_issues`).
 - **Repo clean-up:** removed four day-1 exploration scripts that nothing uses (`fetch_p1_samples.py`, `inspect_day1.py`, `inspect_meteor_tracks.py`, `p1_metadata_audit.py`). Their findings are recorded in the P1 and P2 entries, and the code remains in git history.
 
+
+## P5 Hand labels and the test lockbox
+- **No second labeller (owner: only the owner labels).** The plan's agreement gate (two people, the same 30 frames) cannot run as written.
+  - Substitute: the owner relabels 30 frames blind (without seeing the first labels) in a later session, after all 250 are labelled. The same IoU thresholds apply (road ≥ 0.85, ego ≥ 0.75, opposite ≥ 0.70).
+  - This measures self-consistency, not agreement between people. It is weaker evidence: it cannot show that the guideline reads the same to someone else. Reported as such.
+- **Tool: our own labeller, extended (owner).** Ego stays click-the-path (vehicle width from the ground plane, the driven path as in P1). Road and opposite lane are drawn as polygons.
+- **Day/night is tagged by eye, once per clip (owner).** The P4 brightness tag misread about 1 frame in 4. Thumbnail sheets show one frame per clip with its brightness tag; the owner corrects the wrong ones. The result replaces the brightness tag for P5 stratification and later per-condition reporting.
+- **Frame source: the P2 hold-out (357 clips with a decodable video and annotations, 10 sessions).** Only 71 of these videos were on disk (the archive chunks were deleted after P3), and only 29 have Plan C-accepted geometry: P1's evaluation clips. Labelling all 250 frames from 29 clips would make a narrow test set.
+  - The missing videos are read from the public Hugging Face copy of the split archive by HTTP range requests (`extract_meteor_split.py`, `chunk_glob=remote`), about 80 MB per clip instead of the 88 GB archive. Each video is size-checked before it is kept.
+  - **Session geometry:** the mount is rigid within a session (P3), so a held-out clip is rendered and given its ground plane through its session's reference clip. The reference is the Plan C-accepted clip whose camera height is nearest the session median, and the height used is that median. All 10 held-out sessions have at least one accepted clip. No GPU run is needed.
+  - P1's evaluation frames used each clip's own geometry; P5 frames use session geometry. Hand labels do not depend on it except for the ego corridor's width on the road.
+- **Day/night tagging rule (owner's tags, `results/clip_conditions.csv`):** the tag says what lights the scene, not how bright the frame is.
+  - Night: the sky is dark and the road is lit by artificial light (headlights, streetlights), however well lit.
+  - Day: daylight lights the scene, also when it is dim (overcast, rain, under a flyover, wiper or dashboard reflection).
+  - Dusk/dawn: day if the sky still lights the road; night if headlights and streetlights do most of the lighting.
+  - One tag per clip, judged from its middle frame.
+- **Day/night tags done (owner, 642 clips):** 73 brightness tags corrected: 44 day → night, 8 night → day, 21 → dusk. #534 (inside a car park during a daytime session) is set to day.
+  - **Dusk kept as a third tag (owner):** twilight clips are neither day nor night, and twilight is its own hard case.
+  - Training clips: 220 day / 49 night / 16 dusk. Held-out: 279 day / 73 night / 5 dusk.
+  - Checked by regrouping the thumbnails by tag: every night tag shows artificial lighting, and the 48 darkest day-tagged clips are all daylight.
+- **P5 quotas by condition:** test 200 = 140 day / 50 night / 10 dusk; validation 50 = 37 day / 11 night / 2 dusk.
+  - Night is oversampled against its 20% of held-out clips, so night results rest on 50 test frames.
+  - Dusk is small (5 held-out clips). It is reported, with a note that so few frames support no conclusion.
+- **METEOR EgoVehicle box no longer used as a bonnet mask (bug found while checking the P5 val labels):**
+  - The dataset's EgoVehicle box is a loose rectangle round the bonnet in the source image. Mapped into the virtual view, it covered visible road in front of the car up to row ~307, so that road was ignored. This affected 35/100 P5 val frames, 179/390 P5 test frames and about a third of the P1 eval frames. The bonnet itself is below the bottom crop (`rows[1]`), which still applies.
+  - **Fix:** `ClipGeometry.obstacle_mask` skips EgoVehicle boxes, so `hood` is empty. The P5 frame files had their `hood` arrays cleared (hand labels unchanged).
+  - **P1 results are left as recorded.** P1 is closed and its eval sets ignored the same region for every method compared.
+  - **P4 labels:** the METEOR ones were built with that region ignored. Ignore is safe (no wrong supervision) but loses near-road pixels. Rebuild the METEOR part before P6 training.
+- **P5 validation labels complete:** 50 frames (37 day / 11 night / 2 dusk), 0 skipped, 31 with oncoming traffic.
+  - All flags were checked against the 2 s view. 4 were corrected by the owner: #3, #76, #81 and #85 (night headlights beyond a median).
+  - 3 frames (#6, #22, #75) have almost no scored ego pixels because a vehicle close ahead covers the path. They are kept: road and opposite are scored, and ego scores only visible pixels.
+- **P5 test labelling:**
+  - Day and night quotas are filled (140 / 50).
+  - Dusk ends below its quota of 10: the draw held only 10 dusk frames (3 clips, no reserve), and stopped-car and fuel-station frames are skipped. A condition counts as finished when its quota is labelled or every frame drawn for it has been seen; the shortfall is reported as `exhausted` in `results/p5.json`.
+  - Guideline additions made during labelling: a compacted strip used as a lane is road; private driveways and forecourts are skipped.
+- **P5 self-agreement (30 test frames, blind relabel):**
+  - Road 0.918 PASS, ego 0.767 PASS, opposite 0.684 FAIL (threshold 0.70); oncoming flag 29/30.
+  - Opposite by condition: day 0.72, night 0.58, dusk 0.82. The disagreement is in where the edge runs, never in whether an opposite lane exists: the centre position on unmarked night roads, and thin far-side strips.
+  - **Owner decision:** the FAIL stays on record and the test set is not relabelled. Opposite-lane scores on this test set have a label-noise ceiling of about 0.68 overall (0.58 at night); differences below that are not claimed.
+  - Guideline rule for future labelling: on an unmarked road, the centre is the midpoint between the two road edges.
+- **P5 lockbox:** `data/p5_test` was moved to `data/lockbox/p5_test` (1,400 files) and its SHA-256 hashes were written to `results/p5_lockbox.json`. Training code may not reference it (`test_lockbox_isolation`).

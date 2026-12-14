@@ -8,6 +8,9 @@ data/*
 !data/p1_eval/
 !data/p1_eval_night/
 data/p1_*/*.jpg
+# P5: validation labels versioned like P1; the test set is not (lockbox, hashes in results/p5_lockbox.json)
+!data/p5_val/
+data/p5_val/*.jpg
 runs/
 mlruns/
 *.onnx

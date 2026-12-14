@@ -41,31 +41,12 @@ def report_clip(path: str) -> tuple[str, str]:
 # extract / accept (called per clip by scripts/p3_geometry.sh)
 # --------------------------------------------------------------------------- #
 def cmd_extract(a) -> None:
-    from extract_meteor_split import SplitArchiveReader
-    dst = os.path.join(a.raw_dir, a.clip + ".MP4")
-    if os.path.exists(dst) and os.path.getsize(dst) > 0:
+    from extract_meteor_split import chunk_sources, extract_clips
+    res = extract_clips(chunk_sources(a.chunk_glob), [a.clip], a.raw_dir)
+    if res[a.clip] == "not_in_archive":
+        raise SystemExit(f"{a.clip}: not in the archive")
+    if res[a.clip] == "on_disk":
         print(f"{a.clip}: already on disk")
-        return
-    stream = SplitArchiveReader(sorted(glob.glob(a.chunk_glob)))
-    try:
-        with zipfile.ZipFile(stream) as zf:
-            hits = [i for i in zf.infolist() if os.path.splitext(os.path.basename(i.filename))[0] == a.clip
-                    and i.filename.lower().endswith(".mp4")]
-            if not hits:
-                raise SystemExit(f"{a.clip}: not in the archive")
-            m = hits[0]
-            os.makedirs(a.raw_dir, exist_ok=True)
-            tmp = dst + ".part"
-            with zf.open(m) as src, open(tmp, "wb") as out:
-                for b in iter(lambda: src.read(1 << 22), b""):
-                    out.write(b)
-            if os.path.getsize(tmp) != m.file_size:
-                os.remove(tmp)
-                raise SystemExit(f"{a.clip}: unpacked size differs from the archive; removed")
-            os.replace(tmp, dst)
-    finally:
-        stream.close()
-    print(f"{a.clip}: unpacked ({m.file_size / 2**20:.0f} MiB)")
 
 
 def accepted(rep: dict) -> tuple[bool, list[str]]:
