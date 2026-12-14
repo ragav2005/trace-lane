@@ -78,7 +78,7 @@
      "unreadable": 0.0,
      "uphill_above_horizon": 0.001
     },
-    "written_without_ego_px": 516
+    "written_without_ego_px": 263
    },
    "all": {
     "clips": 285,
@@ -93,7 +93,7 @@
      "unreadable": 0.0,
      "uphill_above_horizon": 0.001
     },
-    "written_without_ego_px": 516
+    "written_without_ego_px": 263
    }
   }
  },

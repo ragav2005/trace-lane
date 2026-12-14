@@ -369,3 +369,8 @@
   - **Owner decision:** the FAIL stays on record and the test set is not relabelled. Opposite-lane scores on this test set have a label-noise ceiling of about 0.68 overall (0.58 at night); differences below that are not claimed.
   - Guideline rule for future labelling: on an unmarked road, the centre is the midpoint between the two road edges.
 - **P5 lockbox:** `data/p5_test` was moved to `data/lockbox/p5_test` (1,400 files) and its SHA-256 hashes were written to `results/p5_lockbox.json`. Training code may not reference it (`test_lockbox_isolation`).
+- **P4 METEOR labels rebuilt without the EgoVehicle mask:**
+  - Same 45,610 METEOR frames, file for file, and 49,182 frames in all.
+  - 16,555 frames gained supervised ego pixels and none lost any; mean ego pixels per frame rose 14,930 → 17,951.
+  - Frames with no ego pixels fell 516 → 263, and the horizon check still passes (0 of 49,182).
+  - `results/p4.json` was updated. The audit is not rerun: the ego strips are unchanged, and only the ignored region shrank.
