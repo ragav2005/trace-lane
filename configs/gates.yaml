@@ -202,3 +202,18 @@ p5_hand_labels:                        # P5: fixed before any frame is drawn
   seed: 5
   agreement_frames: 30                 # blind relabel (owner only; no second labeller)
   min_agreement_iou: {road: 0.85, ego: 0.75, opposite: 0.70}
+p6_road_labels:                        # P6: fixed before the validation frames are scored
+  model: vit_base_patch14_dinov2.lvd142m   # DINOv2 ViT-B/14 (timm)
+  input_hw: [532, 952]                 # 38 x 68 patches of 14 px; the 544 x 960 frame is resized to this
+  batch: 16
+  seed_range_m: [4.0, 15.0]            # road-core seed: central half of the ego footprint at 4-15 m
+  seed_central_fraction: 0.5
+  seed_patch_min_cover: 0.5            # a patch is a seed patch if >= half of it is seed
+  min_seed_patches: 20                 # fewer in a clip: footprint-only road labels for that clip (Plan C)
+  thr_seed_percentile: 10              # road if similarity >= the 10th percentile of the seed patches' similarity
+  thr_margin: 0.10                     # not road below (threshold - margin); in between: ignore
+  slic_segments: 1500                  # superpixels used in place of a dense CRF (edges follow the image)
+  slic_compactness: 10
+  shoulder_band_px: [3, 40]            # leakage proxy: non-road ground 3-40 px outside the hand-labelled road
+  min_precision: 0.90
+  max_shoulder_leakage: 0.05

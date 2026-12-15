@@ -374,3 +374,18 @@
   - 16,555 frames gained supervised ego pixels and none lost any; mean ego pixels per frame rose 14,930 → 17,951.
   - Frames with no ego pixels fell 516 → 263, and the horizon check still passes (0 of 49,182).
   - `results/p4.json` was updated. The audit is not rerun: the ego strips are unchanged, and only the ignored region shrank.
+- **P6 road-label method, fixed before scoring (`configs/gates.yaml` `p6_road_labels`):**
+  - DINOv2 ViT-B/14 (timm `vit_base_patch14_dinov2.lvd142m`) on the frame resized to 532 × 952, which gives 38 × 68 patches.
+  - The seed is the central half of the ego footprint at 4–15 m. A patch counts as a seed patch if at least half of it is seed.
+  - Cosine similarity to the mean seed feature; the mean is re-estimated once from the patches that pass.
+  - Road at or above the 10th percentile of the seed patches' own similarity; not road more than 0.10 below that; ignore in between.
+  - Nothing above the horizon is road. Road users, bonnet and invalid pixels stay ignore. Footprint pixels that fail the road test become ignore in both channels.
+  - In training the seed is pooled over the whole clip. A clip with fewer than 20 seed patches gets footprint-only road labels (Plan C for that clip).
+  - **Deviation from the plan: SLIC superpixels replace the dense CRF.** Each pixel takes its superpixel's mean similarity, so edges follow the image. `pydensecrf` has no maintained wheels for the project's Python versions. A superpixel over 8× the nominal size keeps per-pixel similarity, which guards against flat or noisy images.
+  - **Shoulder leakage is measured by proxy:** the share of hand-labelled non-road ground 3–40 px outside the hand-labelled road that is marked road. The hand labels have no mud or footpath class.
+- **P6 validation gate (50 frames, `results/p6.json`), PASS:**
+  - Precision 0.963 (≥ 0.90). Shoulder leakage 3.0% (< 5%). Recall 0.455 against 0.241 for footprint-only labels; 22% of hand road is ignore, not wrong.
+  - Night: precision 0.943, leakage 4.5%.
+  - The validation seed is per frame (hand ego strip). A straight 1.8 m corridor seed, which uses no hand label, scores the same (precision 0.966, recall 0.441).
+  - Worst frames: #80, a night gravel verge read as road (precision 0.70); #31, a car close ahead so there is no seed (no road predicted).
+  - **Unpaved-carriageway check: NA.** The owner tagged all 50 validation frames as paved (`results/p6_val_surface.csv`), so it cannot be measured on this set. Unpaved roads are rare in the data, and road-label recall on them is unknown; it is reported as untested, not as passed.

@@ -1,0 +1,154 @@
+{
+ "val_gate": {
+  "hand_ego": {
+   "seed": "hand_ego",
+   "frames": 50,
+   "precision": 0.9626,
+   "recall": 0.4552,
+   "footprint_only_recall": 0.2408,
+   "road_marked_ignore": 0.2193,
+   "shoulder_leakage": 0.0295,
+   "by_condition": {
+    "day": {
+     "frames": 37,
+     "precision": 0.967,
+     "recall": 0.4679,
+     "footprint_only_recall": 0.2348,
+     "road_marked_ignore": 0.2155,
+     "shoulder_leakage": 0.0268
+    },
+    "dusk": {
+     "frames": 2,
+     "precision": 1.0,
+     "recall": 0.3518,
+     "footprint_only_recall": 0.2542,
+     "road_marked_ignore": 0.175,
+     "shoulder_leakage": 0.0
+    },
+    "night": {
+     "frames": 11,
+     "precision": 0.9425,
+     "recall": 0.4362,
+     "footprint_only_recall": 0.2565,
+     "road_marked_ignore": 0.2401,
+     "shoulder_leakage": 0.0447
+    }
+   },
+   "unpaved": {
+    "frames": 0
+   },
+   "frames_without_road_pred": [
+    "val_031_REC_2020_10_29_01_59_24_F_001080"
+   ],
+   "lowest_precision_frames": {
+    "val_080_REC_2020_09_08_05_58_00_F_000480": {
+     "precision": 0.696,
+     "road_pred_px": 65991
+    },
+    "val_037_REC_2020_10_29_02_00_24_F_000630": {
+     "precision": 0.818,
+     "road_pred_px": 73340
+    },
+    "val_001_REC_2020_10_29_02_30_04_F_000930": {
+     "precision": 0.851,
+     "road_pred_px": 41232
+    },
+    "val_024_REC_2021_01_28_21_51_58_F_000180": {
+     "precision": 0.887,
+     "road_pred_px": 64327
+    },
+    "val_033_REC_2021_01_28_21_03_01_F_001230": {
+     "precision": 0.945,
+     "road_pred_px": 61093
+    }
+   }
+  },
+  "corridor": {
+   "seed": "corridor",
+   "frames": 50,
+   "precision": 0.9662,
+   "recall": 0.4408,
+   "footprint_only_recall": 0.2346,
+   "road_marked_ignore": 0.2145,
+   "shoulder_leakage": 0.0249,
+   "by_condition": {
+    "day": {
+     "frames": 37,
+     "precision": 0.9639,
+     "recall": 0.46,
+     "footprint_only_recall": 0.2326,
+     "road_marked_ignore": 0.215,
+     "shoulder_leakage": 0.0271
+    },
+    "dusk": {
+     "frames": 2,
+     "precision": 1.0,
+     "recall": 0.3634,
+     "footprint_only_recall": 0.2523,
+     "road_marked_ignore": 0.1723,
+     "shoulder_leakage": 0.0
+    },
+    "night": {
+     "frames": 11,
+     "precision": 0.9685,
+     "recall": 0.3963,
+     "footprint_only_recall": 0.2371,
+     "road_marked_ignore": 0.2213,
+     "shoulder_leakage": 0.0216
+    }
+   },
+   "unpaved": {
+    "frames": 0
+   },
+   "frames_without_road_pred": [
+    "val_031_REC_2020_10_29_01_59_24_F_001080"
+   ],
+   "lowest_precision_frames": {
+    "val_080_REC_2020_09_08_05_58_00_F_000480": {
+     "precision": 0.736,
+     "road_pred_px": 37433
+    },
+    "val_001_REC_2020_10_29_02_30_04_F_000930": {
+     "precision": 0.771,
+     "road_pred_px": 51675
+    },
+    "val_037_REC_2020_10_29_02_00_24_F_000630": {
+     "precision": 0.797,
+     "road_pred_px": 69154
+    },
+    "val_024_REC_2021_01_28_21_51_58_F_000180": {
+     "precision": 0.887,
+     "road_pred_px": 64715
+    },
+    "val_012_REC_2021_01_28_22_08_26_F_000330": {
+     "precision": 0.95,
+     "road_pred_px": 13226
+    }
+   }
+  },
+  "gate": {
+   "precision": {
+    "value": 0.9626,
+    "min": 0.9,
+    "result": "PASS"
+   },
+   "shoulder_leakage": {
+    "value": 0.0295,
+    "max": 0.05,
+    "result": "PASS"
+   },
+   "recall_vs_footprint": {
+    "recall": 0.4552,
+    "footprint_only": 0.2408,
+    "result": "PASS"
+   },
+   "unpaved_recall": {
+    "value": null,
+    "frames": 0,
+    "result": "NA",
+    "note": "0 of 50 validation frames have an unpaved carriageway (owner's tags, results/p6_val_surface.csv); not measurable on this set"
+   },
+   "measured_on": "data/p5_val (50 frames); seed from the hand ego strip"
+  }
+ }
+}
