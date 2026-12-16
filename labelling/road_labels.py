@@ -70,6 +70,21 @@ def seed_mask(ego: np.ndarray, dist: np.ndarray, rng: tuple[float, float], frac:
     return out
 
 
+def bonnet_mask(dataset: str, clip: str, c: dict, H: int = 544, W: int = 960) -> tuple[np.ndarray, list]:
+    """The car's own bonnet / dashboard as (mask, polygon). METEOR's lies below the cropped rows; every
+    Bengaluru drive must have an entry in the config, so an unchecked drive cannot slip through."""
+    m = np.zeros((H, W), np.uint8)
+    if dataset != "bengaluru":
+        return m.astype(bool), []
+    drive = clip.split("_")[0]
+    if drive not in c["bonnet_polygons"]:
+        raise SystemExit(f"no bonnet_polygons entry for Bengaluru drive {drive} (configs/gates.yaml)")
+    poly = c["bonnet_polygons"][drive]
+    if poly:
+        cv2.fillPoly(m, [np.array(poly, np.int32)], 1)
+    return m.astype(bool), poly
+
+
 def patch_fraction(mask: np.ndarray, grid: tuple[int, int]) -> np.ndarray:
     """Share of each patch covered by ``mask`` (grid = rows, cols)."""
     return cv2.resize(mask.astype(np.float32), (grid[1], grid[0]), interpolation=cv2.INTER_AREA)
@@ -229,7 +244,10 @@ def val_scores(frames_dir: str, seed_kind: str, dino: Dino, c: dict, overlay_dir
         band = shoulder_band(hand["road"], ground, tuple(c["shoulder_band_px"])) & sm
         r = {"tp": int(((lab == 1) & road).sum()), "fp": int(((lab == 1) & sm & ~hand["road"]).sum()),
              "road": int(road.sum()), "fp_band": int(((lab == 1) & band).sum()), "band": int(band.sum()),
-             "ign_road": int(((lab == IGNORE) & road).sum()), "foot_tp": int((foot & road).sum()),
+             "ign_road": int(((lab == IGNORE) & road).sum()), "neg_road": int(((lab == 0) & road).sum()),
+             "nonroad": int((~hand["road"] & sm & ground).sum()),
+             "neg_nonroad": int(((lab == 0) & ~hand["road"] & sm & ground).sum()),
+             "foot_tp": int((foot & road).sum()),
              "seed_patches": info["n_seed_patches"], "condition": v["condition"]}
         per[name] = r
         if overlay_dir:
@@ -243,12 +261,15 @@ def val_scores(frames_dir: str, seed_kind: str, dino: Dino, c: dict, overlay_dir
             cv2.imwrite(os.path.join(overlay_dir, f"{seed_kind}_{name}.jpg"), o, [cv2.IMWRITE_JPEG_QUALITY, 85])
 
     def summary(rows: dict) -> dict:
-        s = {k: sum(r[k] for r in rows.values()) for k in ("tp", "fp", "road", "fp_band", "band", "ign_road", "foot_tp")}
+        s = {k: sum(r[k] for r in rows.values()) for k in ("tp", "fp", "road", "fp_band", "band", "ign_road", "foot_tp",
+                                                  "neg_road", "nonroad", "neg_nonroad")}
         return {"frames": len(rows),
                 "precision": round(s["tp"] / max(s["tp"] + s["fp"], 1), 4),
                 "recall": round(s["tp"] / max(s["road"], 1), 4),
                 "footprint_only_recall": round(s["foot_tp"] / max(s["road"], 1), 4),
                 "road_marked_ignore": round(s["ign_road"] / max(s["road"], 1), 4),
+                "road_marked_not_road": round(s["neg_road"] / max(s["road"], 1), 4),
+                "not_road_kept": round(s["neg_nonroad"] / max(s["nonroad"], 1), 4),
                 "shoulder_leakage": round(s["fp_band"] / max(s["band"], 1), 4)}
     out = {"seed": seed_kind, **summary(per),
            "by_condition": {cnd: summary({k: r for k, r in per.items() if r["condition"] == cnd})
@@ -280,7 +301,12 @@ def cmd_val(a) -> None:
                              "result": "PASS" if g["shoulder_leakage"] < c["max_shoulder_leakage"] else "FAIL"},
         "recall_vs_footprint": {"recall": g["recall"], "footprint_only": g["footprint_only_recall"],
                                 "result": "PASS" if g["recall"] >= g["footprint_only_recall"] + 0.10 else "FAIL"},
-        "unpaved_recall": g.get("unpaved", {}).get("recall"),
+        "road_marked_not_road": {"value": g["road_marked_not_road"], "max": c["max_road_marked_not_road"],
+                                 "result": "PASS" if g["road_marked_not_road"] <= c["max_road_marked_not_road"] else "FAIL"},
+        "not_road_kept": {"value": g["not_road_kept"], "min": c["min_not_road_kept"],
+                          "result": "PASS" if g["not_road_kept"] >= c["min_not_road_kept"] else "FAIL"},
+        "unpaved_recall": {"value": g["unpaved"]["recall"], "frames": g["unpaved"]["frames"], "result": "REPORTED"}
+        if g.get("unpaved", {}).get("frames") else {"value": None, "frames": 0, "result": "NA"},
         "measured_on": f"{os.path.relpath(a.frames, ROOT)} ({g['frames']} frames); seed from the hand ego strip"}
     from p4_labels import update_results
     update_results(a.results, {"val_gate": res})
@@ -310,16 +336,17 @@ def geometry_index(patterns: list[str]) -> dict[tuple[str, str], str]:
     return out
 
 
-def clip_planes(rows: list[dict], K: np.ndarray, n_up: np.ndarray, H: int = 544, W: int = 960) -> dict:
+def clip_planes(rows: list[dict], bonnet: np.ndarray, K: np.ndarray, n_up: np.ndarray, H: int = 544, W: int = 960) -> dict:
     """Below-horizon mask and ground distance per camera height (one height per clip in practice)."""
     ground = below_horizon(horizon_rows(n_up, K, W), H)
-    return {"ground": ground, "dist": {h: ground_distance(K, n_up, h, H, W) for h in {float(r["height_m"]) for r in rows}}}
+    return {"ground": ground, "bonnet": bonnet, "dist": {h: ground_distance(K, n_up, h, H, W) for h in {float(r["height_m"]) for r in rows}}}
 
 
 def frame_inputs(out: str, r: dict, planes: dict, c: dict):
     """Image, P4 ego label, below-horizon mask, ignore mask and seed for one manifest row."""
     frame = cv2.imread(os.path.join(out, "images", r["name"] + ".jpg"))
     ego = cv2.imread(os.path.join(out, "labels", r["name"] + ".png"), cv2.IMREAD_UNCHANGED)
+    ego[planes["bonnet"]] = IGNORE
     seed = seed_mask(ego == 1, planes["dist"][float(r["height_m"])], c["seed_range_m"], c["seed_central_fraction"])
     return frame, ego, planes["ground"], ego == IGNORE, seed
 
@@ -335,10 +362,11 @@ def cmd_features(a) -> None:
     mine = [x for j, x in enumerate(clips) if j % n == k]
     for j, ((ds, clip), rows) in enumerate(mine, 1):
         dst = os.path.join(a.out, "sims", f"{ds}_{clip}.npz")
-        if os.path.exists(dst):
+        bonnet, poly = bonnet_mask(ds, clip, c)
+        if os.path.exists(dst) and json.loads(str(np.load(dst, allow_pickle=False)["info"])).get("bonnet", []) == poly:
             continue
         z = np.load(geo[(ds, clip)], allow_pickle=False)
-        planes = clip_planes(rows, z["K_virtual"], z["n_mount"])
+        planes = clip_planes(rows, bonnet, z["K_virtual"], z["n_mount"])
         feats, seeds, ground = [], [], []
         for b in range(0, len(rows), c["batch"]):
             batch = rows[b:b + c["batch"]]
@@ -349,7 +377,7 @@ def cmd_features(a) -> None:
         f = torch.cat(feats).float()
         sim, info = clip_similarity(f, torch.from_numpy(np.stack(seeds)).to(f.device),
                                     torch.from_numpy(np.stack(ground)).to(f.device), c)
-        info.update({"clip": clip, "dataset": ds, "frames": len(rows)})
+        info.update({"clip": clip, "dataset": ds, "frames": len(rows), "bonnet": poly})
         np.savez_compressed(dst + ".part.npz", names=np.array([r["name"] for r in rows]),
                             sim=(np.zeros((0,), np.float16) if sim is None else
                                  sim.reshape(len(rows), *dino.grid).astype(np.float16)),
@@ -366,17 +394,28 @@ def cmd_build(a) -> None:
     for sub in ("road", "ego", "clips"):
         os.makedirs(os.path.join(a.out, sub), exist_ok=True)
     k, n = a.shard
-    sims = sorted(glob.glob(os.path.join(a.out, "sims", "*.npz")))
+    sims = sorted(f for f in glob.glob(os.path.join(a.out, "sims", "*.npz")) if not f.endswith(".part.npz"))
+    if len(sims) != len(clips):
+        raise SystemExit(f"{len(sims)} similarity maps for {len(clips)} clips in the manifest; run `features` first")
     mine = [s for j, s in enumerate(sims) if j % n == k]
     for j, s in enumerate(mine, 1):
         zz = np.load(s, allow_pickle=False)
         info = json.loads(str(zz["info"]))
         done = os.path.join(a.out, "clips", f"{info['dataset']}_{info['clip']}.json")
+        bonnet, poly = bonnet_mask(info["dataset"], info["clip"], c)
+        if info.get("bonnet", []) != poly:
+            raise SystemExit(f"{s}: similarity map made with another bonnet mask; run `features` again")
+        if "t_hi" in info:
+            info["t_lo"] = round(info["t_hi"] - c["thr_margin"], 4)  # the margin is applied here, not in `features`
+        made_with = {"thr_margin": c["thr_margin"], "bonnet": poly}
         if os.path.exists(done):
-            continue
+            with open(done, encoding="utf-8") as fh:
+                old = json.load(fh)
+            if all(old.get(x) == v for x, v in made_with.items()):
+                continue
         rows = {r["name"]: r for r in clips[(info["dataset"], info["clip"])]}
         z = np.load(geo[(info["dataset"], info["clip"])], allow_pickle=False)
-        planes = clip_planes(list(rows.values()), z["K_virtual"], z["n_mount"])
+        planes = clip_planes(list(rows.values()), bonnet, z["K_virtual"], z["n_mount"])
         st = {"frames": 0, "road_px": 0, "ignore_px": 0, "ego_px_before": 0, "ego_px_demoted": 0,
               "footprint_only": zz["sim"].size == 0}
         for i, name in enumerate(zz["names"]):
@@ -394,10 +433,11 @@ def cmd_build(a) -> None:
             st["road_px"] += int((road == 1).sum())
             st["ignore_px"] += int((road == IGNORE).sum())
             st["ego_px_demoted"] += nd
-            cv2.imwrite(os.path.join(a.out, "road", f"{name}.png"), road)
-            cv2.imwrite(os.path.join(a.out, "ego", f"{name}.png"), ego2)
+            for sub, img in (("road", road), ("ego", ego2)):
+                if not cv2.imwrite(os.path.join(a.out, sub, f"{name}.png"), img):
+                    raise SystemExit(f"could not write {sub}/{name}.png (disk full?)")
         with open(done + ".part", "w", encoding="utf-8") as fh:
-            json.dump({**info, **st}, fh, indent=1)
+            json.dump({**info, **made_with, **st}, fh, indent=1)
         os.replace(done + ".part", done)
         print(f"[{j}/{len(mine)}] {info['dataset']}_{info['clip']}: {st['frames']} frames", flush=True)
 
@@ -406,10 +446,15 @@ def cmd_report(a) -> None:
     stats = [json.load(open(f, encoding="utf-8")) for f in glob.glob(os.path.join(a.out, "clips", "*.json"))]
     if not stats:
         raise SystemExit("no built clips")
+    stale = [s["clip"] for s in stats if s.get("thr_margin") != cfg()["thr_margin"]]
+    if stale:
+        raise SystemExit(f"{len(stats) - len(stale)} clips built, {len(stale)} still carry labels from older settings")
     tot = {k: sum(s[k] for s in stats) for k in ("frames", "road_px", "ignore_px", "ego_px_before", "ego_px_demoted")}
     px = tot["frames"] * 544 * 960
     rep = {"clips": len(stats), "frames": tot["frames"],
            "footprint_only_clips": sorted(f"{s['dataset']}_{s['clip']}" for s in stats if s["footprint_only"]),
+           "clips_without_road": sorted(f"{s['dataset']}_{s['clip']}" for s in stats if s["road_px"] == 0),
+           "thr_margin": cfg()["thr_margin"],
            "road_share_of_pixels": round(tot["road_px"] / px, 4),
            "ignore_share_of_pixels": round(tot["ignore_px"] / px, 4),
            "ego_px_demoted_share": round(tot["ego_px_demoted"] / max(tot["ego_px_before"], 1), 4)}

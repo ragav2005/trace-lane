@@ -389,3 +389,21 @@
   - The validation seed is per frame (hand ego strip). A straight 1.8 m corridor seed, which uses no hand label, scores the same (precision 0.966, recall 0.441).
   - Worst frames: #80, a night gravel verge read as road (precision 0.70); #31, a car close ahead so there is no seed (no road predicted).
   - **Unpaved-carriageway check: NA.** The owner tagged all 50 validation frames as paved (`results/p6_val_surface.csv`), so it cannot be measured on this set. Unpaved roads are rare in the data, and road-label recall on them is unknown; it is reported as untested, not as passed.
+- **P6 training labels built (285 clips, 49,182 frames), NOT accepted for training.** The three validation gates pass, but they do not measure wrong negatives. A 16-frame look at the built labels and a recount of the validation result found:
+  - **32.5% of hand-labelled road is marked not-road** (45.5% road, 21.9% ignore, 32.5% not road; dusk 47%, 2 frames). The earlier entry reported only the ignore share. Training on this would teach the model that side lanes and far road are not road.
+  - **Bonnet marked as road in at least one Bengaluru clip** (`1652937970859_c00`: dashboard, wiper and bonnet). The validation set is METEOR only, so the gate could not see it.
+  - One clip (`REC_2021_01_04_04_10_48_F`, 12 frames) has no ego pixels, so it has no road labels either.
+  - Next: make not-road labels conservative, mask the Bengaluru bonnet, add a wrong-negative check to the validation score, and rebuild from the saved similarity maps (no GPU needed).
+- **P6 label fix, before the rebuild:**
+  - Two checks added to the validation gate, limits set before the new scores were seen: true road marked not-road ≤ 5%, and hand non-road below the horizon still labelled not-road ≥ 50%.
+  - The not-road margin was chosen on the validation frames from a sweep of 0.10–0.60: 0.10 → 0.40, the smallest step that meets both limits. The road threshold is unchanged.
+  - Result (50 frames): road marked not-road 32.5% → 3.5%; non-road kept 62.8% (night 46.4%, below 50%, the limit applies to all frames together). Precision 0.963, leakage 3.0% and recall 0.455 are unchanged.
+  - The Bengaluru bonnet / dashboard is masked per drive (`bonnet_polygons`) in the ego and road labels, and from the seed. A drive without an entry stops the run. Bengaluru road labels are still checked by eye only: there are no Bengaluru hand labels.
+  - The build redoes any clip made with another margin or bonnet mask, and the report refuses to run while old ones remain.
+- **P6 review before the rebuild (995 training frames, up to 3 per METEOR clip and 8 per Bengaluru clip, all 285 clips, final code end to end):**
+  - One frame per clip was looked at for every clip: side lanes and far road are no longer marked not-road.
+  - Bengaluru bonnet: drives 1652937970859 and 1653972957447 show the dashboard and wiper and are masked (outlines checked on all 8 clips). Drives 1654493684259 and 1654507149598 show only windscreen reflections, so no mask.
+  - METEOR road pixels are identical on dev-cpu and the laptop (771 frames, IoU 1.0000), so the validation result carries over between the library versions.
+  - **Ego strip width checked on all 49,182 P4 labels** against 1.8 m at 5–15 m: median ratio 0.99, 90% of measurable frames within 0.91–1.10. 115 frames (0.23%) are misshapen or broken; they are listed in `results/p6_ego_exclude.csv` and are to be left out of the ego loss in P8.
+  - Known and accepted: the road-user detector sometimes boxes the car's own dashboard in the masked Bengaluru drives, so those frames are mostly ignore (data lost, nothing mislabelled).
+  - Not covered: no hand labels exist for Bengaluru, and the validation seed is per frame while training pools it per clip.

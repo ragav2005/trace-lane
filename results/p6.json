@@ -6,7 +6,9 @@
    "precision": 0.9626,
    "recall": 0.4552,
    "footprint_only_recall": 0.2408,
-   "road_marked_ignore": 0.2193,
+   "road_marked_ignore": 0.5097,
+   "road_marked_not_road": 0.0351,
+   "not_road_kept": 0.6276,
    "shoulder_leakage": 0.0295,
    "by_condition": {
     "day": {
@@ -14,7 +16,9 @@
      "precision": 0.967,
      "recall": 0.4679,
      "footprint_only_recall": 0.2348,
-     "road_marked_ignore": 0.2155,
+     "road_marked_ignore": 0.4904,
+     "road_marked_not_road": 0.0417,
+     "not_road_kept": 0.6703,
      "shoulder_leakage": 0.0268
     },
     "dusk": {
@@ -22,7 +26,9 @@
      "precision": 1.0,
      "recall": 0.3518,
      "footprint_only_recall": 0.2542,
-     "road_marked_ignore": 0.175,
+     "road_marked_ignore": 0.6,
+     "road_marked_not_road": 0.0483,
+     "not_road_kept": 0.7336,
      "shoulder_leakage": 0.0
     },
     "night": {
@@ -30,7 +36,9 @@
      "precision": 0.9425,
      "recall": 0.4362,
      "footprint_only_recall": 0.2565,
-     "road_marked_ignore": 0.2401,
+     "road_marked_ignore": 0.5518,
+     "road_marked_not_road": 0.012,
+     "not_road_kept": 0.4643,
      "shoulder_leakage": 0.0447
     }
    },
@@ -69,7 +77,9 @@
    "precision": 0.9662,
    "recall": 0.4408,
    "footprint_only_recall": 0.2346,
-   "road_marked_ignore": 0.2145,
+   "road_marked_ignore": 0.5208,
+   "road_marked_not_road": 0.0384,
+   "not_road_kept": 0.6404,
    "shoulder_leakage": 0.0249,
    "by_condition": {
     "day": {
@@ -77,7 +87,9 @@
      "precision": 0.9639,
      "recall": 0.46,
      "footprint_only_recall": 0.2326,
-     "road_marked_ignore": 0.215,
+     "road_marked_ignore": 0.4959,
+     "road_marked_not_road": 0.044,
+     "not_road_kept": 0.6728,
      "shoulder_leakage": 0.0271
     },
     "dusk": {
@@ -85,7 +97,9 @@
      "precision": 1.0,
      "recall": 0.3634,
      "footprint_only_recall": 0.2523,
-     "road_marked_ignore": 0.1723,
+     "road_marked_ignore": 0.5939,
+     "road_marked_not_road": 0.0427,
+     "not_road_kept": 0.72,
      "shoulder_leakage": 0.0
     },
     "night": {
@@ -93,7 +107,9 @@
      "precision": 0.9685,
      "recall": 0.3963,
      "footprint_only_recall": 0.2371,
-     "road_marked_ignore": 0.2213,
+     "road_marked_ignore": 0.5838,
+     "road_marked_not_road": 0.0199,
+     "not_road_kept": 0.5163,
      "shoulder_leakage": 0.0216
     }
    },
@@ -142,11 +158,20 @@
     "footprint_only": 0.2408,
     "result": "PASS"
    },
+   "road_marked_not_road": {
+    "value": 0.0351,
+    "max": 0.05,
+    "result": "PASS"
+   },
+   "not_road_kept": {
+    "value": 0.6276,
+    "min": 0.5,
+    "result": "PASS"
+   },
    "unpaved_recall": {
     "value": null,
     "frames": 0,
-    "result": "NA",
-    "note": "0 of 50 validation frames have an unpaved carriageway (owner's tags, results/p6_val_surface.csv); not measurable on this set"
+    "result": "NA"
    },
    "measured_on": "data/p5_val (50 frames); seed from the hand ego strip"
   }

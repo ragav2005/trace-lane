@@ -107,7 +107,7 @@ class FakeDino:
     def __call__(self, frames):
         import cv2
         x = np.stack([cv2.resize(f, (68, 38), interpolation=cv2.INTER_AREA) for f in frames]).astype(np.float32)
-        x = torch.from_numpy(x.reshape(len(frames), -1, 3)) + 1.0
+        x = torch.from_numpy(x.reshape(len(frames), -1, 3)) - 100.0  # centred, so grey and green differ
         return torch.nn.functional.normalize(torch.cat([x, torch.ones_like(x[..., :1]) * 20], -1), dim=-1)
 
 
@@ -148,4 +148,22 @@ def test_features_build_report_end_to_end(tmp_path, monkeypatch):
     R.cmd_report(type("A", (), {"out": str(out), "results": str(res)}))
     rep = json.load(open(res))["train_labels"]
     assert rep["frames"] == 3 and rep["footprint_only_clips"] == []
+    png = out / "road" / "meteor_c1_000000.png"
+    png.unlink()
     R.cmd_build(type("A", (), ns))                      # finished clips are skipped
+    assert not png.exists()
+    monkeypatch.setattr(R, "cfg", lambda: {**C, "thr_margin": C["thr_margin"] + 0.05})
+    with pytest.raises(SystemExit, match="older settings"):
+        R.cmd_report(type("A", (), {"out": str(out), "results": str(res)}))
+    R.cmd_build(type("A", (), ns))                      # ... unless the settings changed
+    assert png.exists()
+
+
+def test_bonnet_mask():
+    c = {"bonnet_polygons": {"111": [[0, 500], [959, 500], [959, 543], [0, 543]], "222": []}}
+    m, _ = R.bonnet_mask("bengaluru", "111_c00", c)
+    assert m[500:].all() and not m[:500].any()
+    assert not R.bonnet_mask("bengaluru", "222_c00", c)[0].any()
+    assert not R.bonnet_mask("meteor", "REC_x", c)[0].any()
+    with pytest.raises(SystemExit, match="333"):
+        R.bonnet_mask("bengaluru", "333_c00", c)
