@@ -1,0 +1,99 @@
+{
+ "cityscapes_transfer": {
+  "weights_sha256": "b51aa935bdb64a0779d776f38267fd49f7cce59413910abbbf0a74934b3d7c01",
+  "input_hw": [
+   448,
+   768
+  ],
+  "threshold_fixed": {
+   "threshold": 0.5,
+   "p5_val": {
+    "road": {
+     "frames": 50,
+     "iou": 0.6111,
+     "iou_ci95": [
+      0.5397,
+      0.679
+     ],
+     "precision": 0.7325,
+     "recall": 0.7866
+    },
+    "day": {
+     "frames": 37,
+     "iou": 0.6526,
+     "iou_ci95": [
+      0.5679,
+      0.7304
+     ],
+     "precision": 0.8208,
+     "recall": 0.7611
+    },
+    "dusk": {
+     "frames": 2,
+     "iou": 0.6994,
+     "iou_ci95": [
+      0.6094,
+      0.8242
+     ],
+     "precision": 0.7041,
+     "recall": 0.9906
+    },
+    "night": {
+     "frames": 11,
+     "iou": 0.5039,
+     "iou_ci95": [
+      0.4013,
+      0.635
+     ],
+     "precision": 0.5639,
+     "recall": 0.8257
+    }
+   }
+  },
+  "threshold_from_p5_val": {
+   "threshold": 0.45,
+   "p5_val": {
+    "road": {
+     "frames": 50,
+     "iou": 0.6128,
+     "iou_ci95": [
+      0.5405,
+      0.6799
+     ],
+     "precision": 0.7188,
+     "recall": 0.806
+    },
+    "day": {
+     "frames": 37,
+     "iou": 0.6607,
+     "iou_ci95": [
+      0.5775,
+      0.7344
+     ],
+     "precision": 0.8131,
+     "recall": 0.779
+    },
+    "dusk": {
+     "frames": 2,
+     "iou": 0.6963,
+     "iou_ci95": [
+      0.6062,
+      0.8209
+     ],
+     "precision": 0.6995,
+     "recall": 0.9934
+    },
+    "night": {
+     "frames": 11,
+     "iou": 0.4967,
+     "iou_ci95": [
+      0.4038,
+      0.6248
+     ],
+     "precision": 0.5432,
+     "recall": 0.8529
+    }
+   }
+  }
+ }
+}

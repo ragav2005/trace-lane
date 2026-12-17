@@ -7,6 +7,7 @@
 | **IDD (Indian Driving Dataset)** | IIIT Hyderabad | Research Use | Evaluation & supervised upper-bound baseline only; check portal terms before redistributing derived artifacts |
 | **PIDNet** | Xu et al. (XuJiacong/PIDNet) | MIT | Model code vendored in `training/pidnet/` with its `LICENSE` |
 | **PIDNet-S ImageNet checkpoint** | PIDNet authors (Google Drive link from the repo) | MIT (repo licence; no separate checkpoint licence found) | Pretraining only; sha256 pinned in `scripts/p1_test3.sh` |
+| **PIDNet-S Cityscapes checkpoint** | PIDNet authors (Google Drive folder from the repo) | MIT (repo licence; no separate checkpoint licence found); trained on Cityscapes, whose terms are non-commercial | P7 direct-transfer baseline only; never used to initialise our model |
 | **DINOv2 (`ViT-B/14`, `ViT-L/14`)** | Meta AI | Apache 2.0 | Relicensed Apache 2.0 (Aug 2023); verify exact checkpoint `LICENSE` file before release |
 | **Ultralytics YOLO11** (`yolo11m.pt`) | Ultralytics | AGPL-3.0 | Offline auto-labelling only: Bengaluru road-user boxes set to ignore; repo remains open-source |
 | **DPVO** | Princeton VL | MIT | Offline visual odometry |

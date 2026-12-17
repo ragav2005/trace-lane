@@ -11,3 +11,6 @@ timm==1.0.9
 huggingface-hub==0.25.1
 pytest==8.3.3
 scikit-image==0.24.0
+mlflow-skinny==2.16.2
+sqlalchemy==2.0.36
+alembic==1.13.3

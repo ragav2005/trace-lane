@@ -226,3 +226,17 @@ p6_road_labels:                        # P6: fixed before the validation frames 
   max_shoulder_leakage: 0.05
   max_road_marked_not_road: 0.05       # added after the first build: hand-labelled road given a wrong negative label
   min_not_road_kept: 0.50              # hand non-road below the horizon that must still be labelled not road
+p7_baselines:                          # P7: fixed before any model is scored on IDD
+  input_hw: [448, 768]                 # every baseline and our model run at the deployment size
+  calib_images: 16                     # GeoCalib: images per IDD drive (no focal length is published)
+  calib_min_drives: 5                  # an image size with fewer drives takes the nearest size's field of view
+  jpeg_quality: 95
+  epochs: 40                           # supervised IDD baseline: the P1 recipe unchanged (train_p1.py), last epoch
+  batch: 12
+  lr: 0.01
+  seed: 0
+  threshold: 0.5                       # main result; also reported at the threshold with the best pooled road IoU
+                                       # on the 50 validation frames (same rule for every model, never set on IDD)
+  bootstrap: 1000
+  min_idd_road_iou: 0.90               # [est.] "sensible" supervised road IoU on IDD val, headline row
+  min_gain_over_transfer: 0.03         # [est.] "well above" the direct-transfer baseline, same row
