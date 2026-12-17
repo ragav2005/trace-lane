@@ -175,5 +175,19 @@
    },
    "measured_on": "data/p5_val (50 frames); seed from the hand ego strip"
   }
+ },
+ "train_labels": {
+  "clips": 285,
+  "frames": 49182,
+  "footprint_only_clips": [
+   "meteor_REC_2021_01_04_04_10_48_F"
+  ],
+  "clips_without_road": [
+   "meteor_REC_2021_01_04_04_10_48_F"
+  ],
+  "thr_margin": 0.4,
+  "road_share_of_pixels": 0.1058,
+  "ignore_share_of_pixels": 0.2902,
+  "ego_px_demoted_share": 0.0002
  }
 }

@@ -407,3 +407,10 @@
   - **Ego strip width checked on all 49,182 P4 labels** against 1.8 m at 5–15 m: median ratio 0.99, 90% of measurable frames within 0.91–1.10. 115 frames (0.23%) are misshapen or broken; they are listed in `results/p6_ego_exclude.csv` and are to be left out of the ego loss in P8.
   - Known and accepted: the road-user detector sometimes boxes the car's own dashboard in the masked Bengaluru drives, so those frames are mostly ignore (data lost, nothing mislabelled).
   - Not covered: no hand labels exist for Bengaluru, and the validation seed is per frame while training pools it per clip.
+- **P6 training labels rebuilt and ACCEPTED for training (285 clips, 49,182 frames, `results/p6.json`). P6 closed.**
+  - Every clip was built with margin 0.40. Pixels: 10.6% road, 29.0% ignore, 60.4% not road (this includes everything above the horizon).
+  - All 49,182 road and ego files were read back: same frames as P4, right size, only the values 0 / 1 / 255, no ego pixel on not-road, no labels in the cropped METEOR rows. The pixel shares recomputed from the files match the report.
+  - 48 random frames from 48 clips (15 Bengaluru, 33 METEOR) were looked at: no bonnet or vehicle marked road and no side lane marked not-road. A few dirt verges are partly marked road, as in validation frame #80.
+  - METEOR ego pixels against P4: 0.02% lost. Bengaluru drives 1652937970859 and 1653972957447 lose 58% and 59%, the near part of the strip hidden by the dashboard; 8 of their frames have no ego pixels left. The other two drives are unchanged.
+  - 271 frames have no ego pixels (263 were already empty in P4), and 19 have no road pixels (12 are the clip without a seed). P8 must not read these as "no ego lane" or "no road".
+  - 9.6% of ego pixels sit on road-ignore. This is expected: the road threshold is the 10th percentile of the seed similarity.
