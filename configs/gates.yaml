@@ -240,3 +240,22 @@ p7_baselines:                          # P7: fixed before any model is scored on
   bootstrap: 1000
   min_idd_road_iou: 0.90               # [est.] "sensible" supervised road IoU on IDD val, headline row
   min_gain_over_transfer: 0.03         # [est.] "well above" the direct-transfer baseline, same row
+p8_ego_road:                           # P8: fixed before any P8 model is trained
+  epochs: 40                           # same number of steps as the P7 supervised baseline (582 per epoch)
+  steps_per_epoch: 582
+  batch: 12
+  lr: 0.01
+  seed: 0
+  hierarchy_weight: 1.0                # ego must lie inside road: mean relu(p_ego - p_road)
+  group_share:                         # share of each epoch's frames; by frame count night would be 0.15
+    meteor_day: 0.55
+    meteor_night: 0.30
+    meteor_dusk: 0.05
+    bengaluru_day: 0.10
+  second_round:                        # version B: version A fills the pixels P6 left undecided
+    fill_road_min_prob: 0.90
+    fill_not_road_max_prob: 0.10
+    min_gain_points: 1.0               # keep B only if road IoU rises by this much on the 50 validation frames ...
+    min_prob_better: 0.90              # ... B beats A in this share of paired bootstrap draws ...
+    max_ego_loss_points: 1.0           # ... and ego IoU does not fall by more than this
+  max_versions: 3                      # A, B and one spare

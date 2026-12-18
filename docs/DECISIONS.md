@@ -442,3 +442,17 @@
   - The validation scores were reproduced on the laptop from the same weights (identical to four decimals).
   - On METEOR the supervised model is far from its IDD score. At night it misses road (recall 0.63; validation frames #80 and #76 almost entirely); by day both models mark paved or dirt shoulders as road.
   - The threshold chosen on the 50 validation frames is 0.19 for the supervised model: METEOR 0.773 → 0.800 (night 0.589 → 0.729), IDD headline 0.921 → 0.910. The night figures rest on 11 frames.
+
+## P8 Ego + road model (rules fixed before any P8 model is trained)
+
+- **At most three versions (owner's decision),** all settings in `configs/gates.yaml` (`p8_ego_road`):
+  - **A:** PIDNet-S with two sigmoid outputs (ego, road) on the P4 / P6 labels.
+  - **B:** A fills the road pixels P6 left undecided (≥ 0.90 road, ≤ 0.10 not road; never on road users, bonnet or cropped rows, never changing a P6 label), then a fresh model is trained on them. Reason: about half of the true road has no label. Kept only if road IoU on the 50 validation frames rises by ≥ 1 point, B is better in ≥ 90% of paired bootstrap draws, and ego IoU falls by no more than 1 point.
+  - **C:** one spare for a specific problem seen in A or B, written down before it is trained.
+- **No human road or lane label and no Cityscapes / IDD weights in training.**
+- **Recipe:** the same as the supervised baseline (optimiser, schedule, 40 × 582 steps of 12 frames, augmentation, ImageNet weights, last epoch is the model), so the comparison is about the labels. This replaces the project report's class-balanced BCE + Dice: averaging positives and negatives separately shifts the probabilities towards "road" and would make a fixed 0.5 threshold unfair against the baselines. Kept from the report: per-channel ignore masks, a hierarchy loss (ego inside road), PIDNet's auxiliary and boundary losses, the collapse alarm.
+- **Boundary loss only on real edges:** P6 road labels end at block-shaped undecided areas; those borders are left out of the boundary target.
+- **Frame balance per epoch:** METEOR day 55%, night 30%, dusk 5%, Bengaluru 10%, by the owner's clip tags (night is 15% by count). Clips count by the square root of their length; frames are spread over the clip.
+- **Unusable labels:** frames without ego pixels and the 115 listed strips give no ego loss; frames without road pixels give no road loss.
+- **Scoring (`eval/p8_eval.py`):** road exactly as in P7; ego IoU over the same scored pixels, strict (no tolerance band).
+- **Zero-shot "road" baseline moved to the stretch goals (owner's decision).**
