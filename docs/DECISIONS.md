@@ -431,3 +431,14 @@
 - **Gate:** supervised road IoU on IDD val ≥ 0.90 and ≥ 0.03 above direct transfer, headline row [est.].
 - **First result, direct transfer on the 50 validation frames:** road IoU 0.611 (95% interval 0.540–0.679), precision 0.733, recall 0.787; day 0.653, night 0.504.
 - **Experiment tracking:** MLflow in a local database (`runs/mlflow.db`), with the code revision, settings and the hash of the frame list for every training run (`training/track.py`).
+- **P7 result: PASS (`results/p7.json`).** Road IoU at threshold 0.5, 95% interval in brackets:
+
+  | Model | IDD val, headline | IDD val, sensitivity | IDD val, no road users | 50 METEOR validation frames | day | night |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Cityscapes transfer | 0.833 [0.823, 0.842] | 0.915 | 0.919 | 0.611 [0.540, 0.679] | 0.652 | 0.504 |
+  | IDD supervised | 0.921 [0.914, 0.928] | 0.945 | 0.952 | 0.773 [0.707, 0.827] | 0.830 | 0.589 |
+
+  - Gate: 0.921 ≥ 0.90, and 0.089 above direct transfer (≥ 0.03). The last five epochs stayed within 0.920–0.921.
+  - The validation scores were reproduced on the laptop from the same weights (identical to four decimals).
+  - On METEOR the supervised model is far from its IDD score. At night it misses road (recall 0.63; validation frames #80 and #76 almost entirely); by day both models mark paved or dirt shoulders as road.
+  - The threshold chosen on the 50 validation frames is 0.19 for the supervised model: METEOR 0.773 → 0.800 (night 0.589 → 0.729), IDD headline 0.921 → 0.910. The night figures rest on 11 frames.
