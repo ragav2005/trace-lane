@@ -33,7 +33,7 @@ print('one epoch', len(i), 'frames,', len(set(i)), 'different,', dict(Counter(r[
     $PY labelling/road_probe.py check
     $PY labelling/road_probe.py build --workers "$W" ;;
   c)
-    n=$(ls runs/labels_p8c/road | grep -c 'png$')
+    n=$(find runs/labels_p8c/road -name '*.png' -size +0 | wc -l)
     [ "$n" -eq 49182 ] || { echo "runs/labels_p8c/road has $n of 49182 labels: run labels-c first" >&2; exit 1; }
     $PY training/train_p8.py --road runs/labels_p8c/road --out runs/p8/c --workers "$W"
     $PY eval/p8_eval.py score --name c --weights runs/p8/c/final.pt

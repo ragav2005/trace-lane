@@ -158,7 +158,11 @@ def cmd_build(a, c: dict, g: dict) -> None:
         with open(stamp, "w", encoding="utf-8") as fh:
             json.dump(made, fh, indent=1)
     names = [r["name"] for r in read_csv(a.manifest)]
-    todo = [n for n in names if not os.path.exists(os.path.join(out, n + ".png"))]
+
+    def missing() -> list[str]:  # a VM that stops suddenly leaves empty files behind: they count as missing
+        size = {e.name: e.stat().st_size for e in os.scandir(out)}
+        return [n for n in names if not size.get(n + ".png")]
+    todo = missing()
     dino, t0, done = L.Dino(p6["model"], p6["input_hw"]), time.time(), 0
 
     def write(item) -> None:
@@ -168,6 +172,8 @@ def cmd_build(a, c: dict, g: dict) -> None:
             raise SystemExit(f"could not encode {n}")
         with open(os.path.join(out, n + ".part"), "wb") as fh:
             fh.write(buf.tobytes())
+            fh.flush()
+            os.fsync(fh.fileno())  # on disk before it gets its final name
         os.replace(os.path.join(out, n + ".part"), os.path.join(out, n + ".png"))
     with ThreadPoolExecutor(4) as pool:
         for ns, imgs, egos, roads in loader(todo, a, dino.hw, p6["batch"]):
@@ -175,6 +181,8 @@ def cmd_build(a, c: dict, g: dict) -> None:
             done += len(ns)
             if done % 1600 < len(ns) or done == len(todo):
                 print(f"[{done}/{len(todo)}] {done / (time.time() - t0):.1f} frames/s", flush=True)
+    if missing():
+        raise SystemExit(f"{len(missing())} labels are missing or empty: run build again")
     sample = names[:: max(1, len(names) // 1000)]
     share = np.mean([[(cv2.imread(os.path.join(d, n + ".png"), cv2.IMREAD_UNCHANGED) == v).mean()
                       for d in (a.road, out) for v in (1, 0, IGNORE)] for n in sample], 0).round(3)

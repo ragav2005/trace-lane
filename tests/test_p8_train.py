@@ -251,9 +251,12 @@ def test_version_c_labels_learn_the_shoulder(data, tmp_path, monkeypatch):
     o = out[5]
     assert (o[300:490, 505:580] == 1).all() and (o[360:390, 620:] == 0).all()   # undecided road / shoulder filled
     assert (o[400:440, 700:760] == IG).all() and (o[496:] == IG).all()          # vehicle and cropped rows untouched
-    os.remove(tmp_path / "c" / "road" / (names[3] + ".png"))
-    run("build")                                                                 # restart fills the gap only
+    gap = [tmp_path / "c" / "road" / (names[k] + ".png") for k in (3, 5)]
+    gap[0].unlink()
+    gap[1].write_bytes(b"")                                                      # left behind by a sudden stop
+    run("build")
     assert len(list((tmp_path / "c" / "road").iterdir())) == 48
+    assert (cv2.imread(str(gap[1]), cv2.IMREAD_UNCHANGED) == o).all() and gap[0].stat().st_size > 0
     np.savez(tmp_path / "c" / "probe.npz", w=np.zeros(4))
     with pytest.raises(SystemExit):
         run("build")

@@ -260,9 +260,27 @@ p8_ego_road:                           # P8: fixed before any P8 model is traine
     fit_frames: 1200                   # training frames for the classifier, balanced by group_share
     patch_min_cover: 0.80              # a patch teaches a class if P6 labelled more than this share of it so
     ridge: 0.003
-    road_min_score: 0.40               # targets are +1 road, -1 not road; undecided pixels in between stay ignored
-    not_road_max_score: -0.50          # stricter, because true road marked not road is the worse mistake
+    road_min_score: 0.70               # targets are +1 road, -1 not road; undecided pixels in between stay ignored.
+    not_road_max_score: -0.25          # Were 0.40 / -0.50: reset after the first label check failed (docs/DECISIONS.md)
     min_precision: 0.93                # label check on the 50 validation frames; a FAIL stops the run
     min_recall: 0.65
     max_road_marked_not_road: 0.05     # same limit as P6
   max_versions: 3                      # A, B (dropped, never trained) and C
+p8_test:                               # P8 lockbox scoring, fixed before opening (PREREGISTRATION.md)
+  bootstrap: 10000
+  gallery_per_output: 10               # failure gallery: version A's lowest road IoU and lowest ego IoU frames
+  models:                              # thresholds chosen on the 50 validation frames (results/p7.json, results/p8.json)
+    a: {kind: ego_road, weights: runs/p8/a/final.pt, road: 0.93, ego: 0.20,
+        sha256: 5c85b5db9b8f8c809188ab73ac35efd3760d2295650343f66cc2c49ac44c9ac5}
+    c: {kind: ego_road, weights: runs/p8/c/final.pt, road: 0.59, ego: 0.25,
+        sha256: 724f39a3e1dc33dc079f9f8945611195607fe7d1c784540c30b533ba12078656}
+    idd_supervised: {kind: road, weights: runs/p7/idd_supervised/final.pt, road: 0.19,
+        sha256: bb4310e672d394ead87f8055ba646787674a7383d4a86db434ee4386ecddda12}
+    cityscapes_transfer: {kind: cityscapes, weights: weights/PIDNet_S_Cityscapes_val.pt, road: 0.45,
+        sha256: b51aa935bdb64a0779d776f38267fd49f7cce59413910abbbf0a74934b3d7c01}
+  comparisons:                         # [name, output, first, second]: second minus first, IoU points
+    - [H1, road, cityscapes_transfer, a]
+    - [H2, road, idd_supervised, a]
+    - [H3, road, a, c]
+    - [H4, ego, a, c]
+    - [H5, road, idd_supervised, c]
