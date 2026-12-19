@@ -1,0 +1,47 @@
+{
+ "model": "a",
+ "road_lowest_iou": {
+  "test_028_REC_2021_01_04_02_35_43_F_000030": "stopped at a junction behind motorcycles; almost no road visible, far carriageway missed, plinth marked road",
+  "test_058_REC_2021_01_04_02_34_43_F_001680": "same junction as 028",
+  "test_012_REC_2020_10_11_23_43_20_F_000630": "concrete median wall marked road",
+  "test_296_REC_2020_10_10_05_06_58_F_000030": "night, unlit: both verges marked road",
+  "test_033_REC_2020_10_12_00_00_19_F_000030": "concrete median wall marked road",
+  "test_297_REC_2020_09_08_05_55_02_F_001380": "night, unlit: road edges missed, verge beyond the kerb marked road",
+  "test_109_REC_2020_10_29_02_52_12_F_000630": "concrete median wall and planter marked road",
+  "test_092_REC_2021_01_04_02_59_54_F_001530": "deep shadow and low sun: road missed, kerb marked road",
+  "test_049_REC_2020_10_29_02_34_56_F_001530": "concrete median wall marked road",
+  "test_048_REC_2020_10_11_23_53_20_F_001230": "concrete median wall marked road"
+ },
+ "ego_lowest_iou": {
+  "frames": [
+   "test_012_REC_2020_10_11_23_43_20_F_000630",
+   "test_013_REC_2020_10_29_02_46_13_F_000930",
+   "test_027_REC_2020_10_29_02_28_04_F_001680",
+   "test_028_REC_2021_01_04_02_35_43_F_000030",
+   "test_031_REC_2020_10_11_23_49_20_F_000330",
+   "test_032_REC_2020_10_29_03_06_35_F_001680",
+   "test_033_REC_2020_10_12_00_00_19_F_000030",
+   "test_035_REC_2021_01_04_02_55_46_F_000180",
+   "test_108_REC_2020_10_10_22_02_21_F_001530",
+   "test_123_REC_2020_10_11_23_48_20_F_001530"
+  ],
+  "note": "9 of the 10 frames have no visible ego lane (a vehicle ahead covers it), so their IoU of 0 is undefined rather than a failure; test_013 has a sliver of 627 px."
+ },
+ "ego_lowest_iou_visible": {
+  "note": "Added after the test: the 12 lowest among frames with at least 2,000 labelled ego pixels.",
+  "frames": {
+   "test_091_REC_2020_10_29_02_45_56_F_000030": "turn to the left; path drawn straight ahead",
+   "test_046_REC_2020_10_10_22_06_21_F_000180": "turn to the left on a wet road; path drawn straight ahead",
+   "test_092_REC_2021_01_04_02_59_54_F_001530": "bend to the right in deep shadow; path drawn straight ahead",
+   "test_095_REC_2021_01_04_02_56_46_F_000480": "turn to the right at a junction; path drawn straight ahead",
+   "test_114_REC_2021_01_30_00_00_14_F_000630": "turn to the left; path drawn straight ahead",
+   "test_385_REC_2020_09_08_04_25_39_F_000180": "turn to the left at dusk; path drawn straight ahead and too wide",
+   "test_322_REC_2020_09_08_06_05_33_F_000030": "turn to the right at night; path runs into a wall",
+   "test_323_REC_2020_09_08_06_04_24_F_000630": "night, pedestrians and a car ahead; path broken up",
+   "test_008_REC_2020_10_29_02_58_12_F_001530": "narrow gap beside a tanker; path too far right",
+   "test_381_REC_2020_09_08_04_25_57_F_000480": "turn to the left at dusk; path drawn straight ahead",
+   "test_132_REC_2020_10_29_02_27_02_F_000030": "path drawn to the right of the labelled one",
+   "test_290_REC_2020_09_08_06_01_23_F_000930": "night, vehicle close ahead; path too far right"
+  }
+ }
+}

@@ -478,3 +478,19 @@
 - **C is not kept as the main model: it fails the ego part of the keep rule (limit 1 point). A stays the main model (owner's decision).** The limit was tighter than 50 frames can measure well; it was not changed after the result was seen.
 - **Both A and C go to the test set** as two final variants, fixed in `PREREGISTRATION.md`. The test does not decide which one is the main model. The plan asks for a dated, committed file. It carries no date; the commit is the record.
 - **C's road labels are the starting point for P9,** which trains a new model anyway.
+- **P8 test result (`results/p8_test.json`), 197 frames, thresholds from validation, 95% intervals over frames:**
+
+  | Model | Road IoU | day | night | Ego IoU |
+  | --- | --- | --- | --- | --- |
+  | A (main) | 0.794 [0.777, 0.809] | 0.808 | 0.760 | 0.666 [0.636, 0.694] |
+  | C (second variant) | 0.820 [0.805, 0.834] | 0.832 | 0.797 | 0.664 [0.636, 0.690] |
+  | IDD supervised | 0.783 [0.756, 0.807] | 0.818 | 0.701 | - |
+  | Cityscapes transfer | 0.602 [0.560, 0.646] | 0.712 | 0.423 | - |
+
+  - H1, A against Cityscapes transfer: +19.2 points [15.0, 23.3], A better. H2, A against supervised: +1.1 [-1.0, 3.3], not decided. H3, C against A on road: +2.7 [2.0, 3.4], C better. H4, C against A on ego: -0.2 [-1.6, 1.2], not decided. H5, C against supervised: +3.7 [1.7, 5.9], C better.
+  - All five agree with the expectations in `PREREGISTRATION.md`. H5 is the least secure: resampling whole recording days gives [0.03, 7.9].
+  - C's lead over the supervised model comes from night (0.797 against 0.701); by day they are close (0.832 against 0.818). On IDD the supervised model stays far ahead (0.921 against 0.766 for C and 0.736 for A).
+  - The ego loss of C seen on validation (-1.8 points) did not appear on the test frames. A stays the main model of this stage, as registered.
+  - No collapse: ego area ratio 1.10 (A) and 1.06 (C), at most 0.01% of the pixels above the horizon positive.
+- **Failures of A (`results/p8_failures.json`):** road: concrete median walls and kerbs marked road (5 of 10), unlit night verges, deep shadow. Ego: 8 of the 12 weakest frames with a visible lane are turns or bends where the path is drawn straight ahead; the label follows the path actually driven, which one image does not always show. The registered ego gallery was poorly defined: 9 of its 10 frames have no visible ego lane, so a second list was added after the test. The pooled scores are not affected.
+- **Training curves:** road IoU of A and C was flat at the end. Validation log loss of A rose in the first epochs (0.098 to about 0.12) and then stayed level, so its probabilities are overconfident; a single temperature did not reduce the calibration error. To be handled before the abstention step.
