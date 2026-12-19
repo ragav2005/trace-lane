@@ -1,4 +1,4 @@
-"""P8: frame balance, label packing, loss, training with restart, second-round labels, scorer and the keep-B rule."""
+"""P8: frame balance, label packing, loss, training with restart, version C labels, scorer and the keep rule."""
 import csv
 import importlib.util
 import json
@@ -16,7 +16,7 @@ torch = pytest.importorskip("torch")
 import yaml  # noqa: E402
 import p8_data as D  # noqa: E402
 import p8_eval as V  # noqa: E402
-import p8_relabel as R  # noqa: E402
+import road_probe as R  # noqa: E402
 import train_p8 as T  # noqa: E402
 
 IG = 255
@@ -88,11 +88,11 @@ def test_loss_uses_each_channels_own_mask_and_hierarchy():
 
 def test_fill_changes_only_undecided_ordinary_pixels():
     road = np.array([[1, 0, IG, IG, IG, IG]], np.uint8)
-    ego = np.array([[0, 0, 0, 0, 0, IG]], np.uint8)
-    prob = np.array([[0.0, 1.0, 0.95, 0.05, 0.5, 0.99]])
-    assert R.fill(road, ego, prob, 0.9, 0.1).tolist() == [[1, 0, 1, 0, IG, IG]]
+    usable = np.array([[1, 1, 1, 1, 1, 0]], bool)
+    score = np.array([[-1.0, 1.0, 0.5, -0.6, -0.45, 0.9]])
+    assert R.fill(road, usable, score, 0.4, -0.5).tolist() == [[1, 0, 1, 0, IG, IG]]
     none = np.array([[0, IG]], np.uint8)                              # frame without road label: left alone
-    assert R.fill(none, np.zeros((1, 2), np.uint8), np.ones((1, 2)), 0.9, 0.1).tolist() == none.tolist()
+    assert R.fill(none, np.ones((1, 2), bool), np.ones((1, 2)), 0.4, -0.5).tolist() == none.tolist()
 
 
 def hists(p_road, n=20):
@@ -103,7 +103,7 @@ def hists(p_road, n=20):
 
 
 def test_keep_rule():
-    rule = CFG["second_round"]
+    rule = CFG["keep_rule"]
     a = {"road": hists(0.70), "ego": hists(0.60)}
     assert V.keep_second(a, {"road": hists(0.75), "ego": hists(0.60)}, rule, 200)["keep_second"]
     assert not V.keep_second(a, {"road": hists(0.70), "ego": hists(0.60)}, rule, 200)["keep_second"]
@@ -169,7 +169,7 @@ def test_empty_and_listed_ego_labels_give_no_ego_loss(data):
 
 
 @pytest.mark.skipif(importlib.util.find_spec("mlflow") is None, reason="mlflow not installed")
-def test_train_restart_relabel_and_score(data, tmp_path):
+def test_train_restart_and_score(data, tmp_path):
     from p1_model import build_model
     torch.manual_seed(0)
     torch.save({"state_dict": build_model(augment=True).state_dict()}, tmp_path / "init.pt")
@@ -192,9 +192,6 @@ def test_train_restart_relabel_and_score(data, tmp_path):
     assert b.returncode == 0 and "resumed after epoch 1" in b.stdout and (tmp_path / "a" / "final.pt").exists()
     assert train("--epochs", "3").returncode != 0
     w = str(tmp_path / "a" / "final.pt")
-    r = run(("training", "p8_relabel.py"), *common, "--model", w, "--out", str(tmp_path / "b"))
-    assert r.returncode == 0, r.stderr[-2000:]
-    assert len(list((tmp_path / "b" / "road").iterdir())) == 48
     s = run(("eval", "p8_eval.py"), "score", "--name", "a", "--weights", w, "--val", str(data / "val"), "--idd",
             str(tmp_path / "none"), "--results", str(tmp_path / "p8.json"), "--per-frame", str(tmp_path / "pf"))
     assert s.returncode == 0, s.stderr[-2000:]
@@ -203,3 +200,60 @@ def test_train_restart_relabel_and_score(data, tmp_path):
     c = run(("eval", "p8_eval.py"), "compare", "--first", "a", "--second", "a", "--results", str(tmp_path / "p8.json"),
             "--per-frame", str(tmp_path / "pf"))
     assert c.returncode == 0 and not json.loads((tmp_path / "p8.json").read_text())["compare_a_a"]["keep_second"]
+
+
+class ColourDino:
+    """Stands in for DINOv2: a patch's features are its mean colour."""
+    grid, hw = (38, 68), (532, 952)
+
+    def __init__(self, *_):
+        pass
+
+    def __call__(self, imgs):
+        f = np.stack([cv2.resize(i, (68, 38), interpolation=cv2.INTER_AREA).reshape(-1, 3) for i in imgs]).astype(np.float32)
+        return torch.from_numpy(f / np.linalg.norm(f, axis=2, keepdims=True))
+
+
+def test_version_c_labels_learn_the_shoulder(data, tmp_path, monkeypatch):
+    """Grey road, brown shoulder that P6 left undecided in every frame but labelled not-road in its upper part."""
+    names = [r["name"] for r in csv.DictReader(open(data / "manifest.csv"))]
+    for k in ("images", "ego", "road"):
+        (tmp_path / k).mkdir()
+    for i, n in enumerate(names):
+        img = np.full((544, 960, 3), 200, np.uint8)
+        img[272:], img[272:, 600:] = (100, 100, 100), (30, 80, 150)
+        ego, road = np.zeros((544, 960), np.uint8), np.zeros((544, 960), np.uint8)
+        road[272:], road[272:, 500:], road[272:350, 600:], road[496:], ego[496:] = 1, IG, 0, IG, IG
+        ego[400:440, 700:760] = IG                                      # a vehicle on the shoulder
+        if i == 0:
+            road[road == 1] = IG                                       # frame without a road label
+        for k, x, e in (("images", img, ".png"), ("ego", ego, ".png"), ("road", road, ".png")):
+            cv2.imwrite(str(tmp_path / k / (n + (".jpg" if k == "images" else e))), x)
+    man = list(csv.DictReader(open(data / "manifest.csv")))
+    with open(tmp_path / "manifest.csv", "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=[*man[0], "hor_row_left", "hor_row_right"])
+        w.writeheader()
+        w.writerows({**r, "hor_row_left": 272, "hor_row_right": 272} for r in man)
+    monkeypatch.setattr(R.L, "Dino", ColourDino)
+
+    def run(cmd):
+        monkeypatch.setattr(sys, "argv", ["x", cmd, "--out", str(tmp_path / "c"), "--images", str(tmp_path / "images"), "--ego",
+                            str(tmp_path / "ego"), "--road", str(tmp_path / "road"), "--manifest", str(tmp_path / "manifest.csv"),
+                            "--conditions", str(data / "cond.csv"), "--ego-exclude", str(data / "bad.csv"), "--frames", "20", "--workers", "0"])
+        R.main()
+    run("fit")
+    first = (tmp_path / "c" / "probe.npz").read_bytes()
+    run("fit")
+    assert (tmp_path / "c" / "probe.npz").read_bytes() == first          # a restart keeps the classifier
+    run("build")
+    out = [cv2.imread(str(tmp_path / "c" / "road" / (n + ".png")), cv2.IMREAD_UNCHANGED) for n in names]
+    assert len(out) == 48 and (out[0] == cv2.imread(str(tmp_path / "road" / (names[0] + ".png")), cv2.IMREAD_UNCHANGED)).all()
+    o = out[5]
+    assert (o[300:490, 505:580] == 1).all() and (o[360:390, 620:] == 0).all()   # undecided road / shoulder filled
+    assert (o[400:440, 700:760] == IG).all() and (o[496:] == IG).all()          # vehicle and cropped rows untouched
+    os.remove(tmp_path / "c" / "road" / (names[3] + ".png"))
+    run("build")                                                                 # restart fills the gap only
+    assert len(list((tmp_path / "c" / "road").iterdir())) == 48
+    np.savez(tmp_path / "c" / "probe.npz", w=np.zeros(4))
+    with pytest.raises(SystemExit):
+        run("build")

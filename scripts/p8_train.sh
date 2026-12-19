@@ -2,14 +2,15 @@
 # P8 ego + road model, from the repo root on the GPU VM. Every step can be repeated after a preemption.
 #   bash scripts/p8_train.sh check      # files, packages and frame counts (nothing is written)
 #   bash scripts/p8_train.sh a          # version A: train on the P6 labels, then score
-#   bash scripts/p8_train.sh b          # version B: fill undecided road with A, train again, score, compare with A
+#   bash scripts/p8_train.sh labels-c   # version C: classifier, label check, road labels with the undecided areas filled
+#   bash scripts/p8_train.sh c          # version C: train on them, score, compare with A
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PY=${PY:-.venv-geo/bin/python}
 W=$(nproc)
 case "${1:-}" in
   check)
-    for m in torch cv2 yaml mlflow sqlalchemy; do $PY -c "import $m" 2>/dev/null && echo "ok   $m" || echo "MISSING $m"; done
+    for m in torch timm cv2 yaml skimage mlflow sqlalchemy; do $PY -c "import $m" 2>/dev/null && echo "ok   $m" || echo "MISSING $m"; done
     $PY -c "import torch; print('cuda', torch.cuda.is_available())"
     for d in runs/labels_p4/images runs/labels_p6/ego runs/labels_p6/road; do echo "$d: $(ls "$d" | wc -l) files (49182 expected)"; done
     for f in weights/PIDNet_S_ImageNet.pth.tar runs/labels_p4/manifest.csv data/virtual/idd/manifest.csv results/p7.json; do
@@ -27,10 +28,15 @@ print('one epoch', len(i), 'frames,', len(set(i)), 'different,', dict(Counter(r[
   a)
     $PY training/train_p8.py --road runs/labels_p6/road --out runs/p8/a --workers "$W"
     $PY eval/p8_eval.py score --name a --weights runs/p8/a/final.pt ;;
-  b)
-    $PY training/p8_relabel.py --model runs/p8/a/final.pt --out runs/labels_p8b --workers "$W"
-    $PY training/train_p8.py --road runs/labels_p8b/road --out runs/p8/b --workers "$W"
-    $PY eval/p8_eval.py score --name b --weights runs/p8/b/final.pt
-    $PY eval/p8_eval.py compare --first a --second b ;;
-  *) echo "usage: $0 check | a | b" >&2; exit 2 ;;
+  labels-c)
+    $PY labelling/road_probe.py fit --workers "$W"
+    $PY labelling/road_probe.py check
+    $PY labelling/road_probe.py build --workers "$W" ;;
+  c)
+    n=$(ls runs/labels_p8c/road | grep -c 'png$')
+    [ "$n" -eq 49182 ] || { echo "runs/labels_p8c/road has $n of 49182 labels: run labels-c first" >&2; exit 1; }
+    $PY training/train_p8.py --road runs/labels_p8c/road --out runs/p8/c --workers "$W"
+    $PY eval/p8_eval.py score --name c --weights runs/p8/c/final.pt
+    $PY eval/p8_eval.py compare --first a --second c ;;
+  *) echo "usage: $0 check | a | labels-c | c" >&2; exit 2 ;;
 esac

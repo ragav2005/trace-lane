@@ -456,3 +456,15 @@
 - **Unusable labels:** frames without ego pixels and the 115 listed strips give no ego loss; frames without road pixels give no road loss.
 - **Scoring (`eval/p8_eval.py`):** road exactly as in P7; ego IoU over the same scored pixels, strict (no tolerance band).
 - **Zero-shot "road" baseline moved to the stretch goals (owner's decision).**
+- **Version A result (`results/p8.json`), 50 validation frames:**
+  - Road IoU 0.792 [0.760, 0.820] at threshold 0.5 (day 0.803, night 0.781) against 0.773 for the supervised baseline. Paired over the frames the difference is not certain: +1.8 points [-3.9, +8.4]. At the validation threshold (0.93): 0.799 against 0.800.
+  - Ego IoU 0.679 at 0.5, 0.703 at the validation threshold (0.20). No collapse alarm in any epoch; final ego area ratio 0.85.
+  - IDD road IoU 0.736 (headline, 79.9% of supervised) and 0.794 (sensitivity, 84.0%), below direct transfer (0.833 / 0.915).
+  - Main error: dirt shoulders marked road. 76% of the falsely marked pixels lie where P6 left the label undecided, so the model had no answer there. Also: far road missed; ego weak on curves and behind close vehicles.
+- **Version B dropped before any label or model was made (owner's decision).** On the validation frames A's fills (≥ 0.90) would be right for only about 80% of the road pixels added, and 67% of A's false road would become a road label.
+- **Version C, written down before its labels or model exist:** same recipe as A; only the road labels differ. A linear classifier on DINOv2 patch features, trained on P6's automatic road / not-road labels of 1,200 training frames, fills undecided pixels (score ≥ 0.40 road, ≤ -0.50 not road). It never changes a P6 label and skips road users, bonnet, cropped rows and frames without a road label (`labelling/road_probe.py`).
+  - Evidence, 50 validation frames, each scored by a classifier trained on the automatic labels of the other drives (7 drives): labels 94.9% right for road, road found 44% → 76%, true road marked not road 4.6%, 20% of A's false road still marked road. The classifier used directly as a road map scores IoU 0.832, against 0.799 for A at its best threshold.
+  - **These frames were used to choose the method and the limits,** so this evidence is optimistic. No hand label trains the classifier. The test set was not opened.
+  - Superpixel smoothing (P6) gave no gain for the fill and is left out.
+  - Label check before the build, on the validation frames: precision ≥ 0.93, recall ≥ 0.65, true road marked not road ≤ 5%. A FAIL stops the run.
+  - Kept under the rule set for B: road IoU ≥ 1 point above A, better in ≥ 90% of paired bootstrap draws, ego IoU at most 1 point lower.

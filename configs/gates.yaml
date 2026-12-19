@@ -252,10 +252,17 @@ p8_ego_road:                           # P8: fixed before any P8 model is traine
     meteor_night: 0.30
     meteor_dusk: 0.05
     bengaluru_day: 0.10
-  second_round:                        # version B: version A fills the pixels P6 left undecided
-    fill_road_min_prob: 0.90
-    fill_not_road_max_prob: 0.10
-    min_gain_points: 1.0               # keep B only if road IoU rises by this much on the 50 validation frames ...
-    min_prob_better: 0.90              # ... B beats A in this share of paired bootstrap draws ...
+  keep_rule:                           # a later version replaces A only if, on the 50 validation frames,
+    min_gain_points: 1.0               # road IoU rises by this much ...
+    min_prob_better: 0.90              # ... it beats A in this share of paired bootstrap draws ...
     max_ego_loss_points: 1.0           # ... and ego IoU does not fall by more than this
-  max_versions: 3                      # A, B and one spare
+  version_c:                           # fixed after version A was scored, before C's labels or model exist
+    fit_frames: 1200                   # training frames for the classifier, balanced by group_share
+    patch_min_cover: 0.80              # a patch teaches a class if P6 labelled more than this share of it so
+    ridge: 0.003
+    road_min_score: 0.40               # targets are +1 road, -1 not road; undecided pixels in between stay ignored
+    not_road_max_score: -0.50          # stricter, because true road marked not road is the worse mistake
+    min_precision: 0.93                # label check on the 50 validation frames; a FAIL stops the run
+    min_recall: 0.65
+    max_road_marked_not_road: 0.05     # same limit as P6
+  max_versions: 3                      # A, B (dropped, never trained) and C

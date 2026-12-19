@@ -1,7 +1,7 @@
 """P8 scorer for our ego + road model: the P7 road rows plus ego lane, collapse checks and calibration.
 
   python eval/p8_eval.py score --name a --weights runs/p8/a/final.pt      # -> results/p8.json
-  python eval/p8_eval.py compare --first a --second b                     # is B kept? rule in configs/gates.yaml
+  python eval/p8_eval.py compare --first a --second c                     # is C kept? rule in configs/gates.yaml
 
 Road: exactly road_eval.py (frames, pixels, threshold rules, intervals), so the rows compare with results/p7.json.
 Ego: IoU on the 50 validation frames over the same scored pixels. Thresholds: 0.5, and the best pooled IoU on the
@@ -166,7 +166,7 @@ def keep_second(a: dict, b: dict, rule: dict, n_boot: int) -> dict:
 def cmd_compare(a, g: dict) -> None:
     from p4_labels import update_results
     x, y = (dict(np.load(os.path.join(a.per_frame, n + ".npz"))) for n in (a.first, a.second))
-    res = keep_second(x, y, g["p8_ego_road"]["second_round"], g["p7_baselines"]["bootstrap"])
+    res = keep_second(x, y, g["p8_ego_road"]["keep_rule"], g["p7_baselines"]["bootstrap"])
     update_results(a.results, {f"compare_{a.first}_{a.second}": res})
     print(json.dumps(res, indent=1))
 
@@ -177,7 +177,7 @@ def main() -> None:
     ap.add_argument("--name")
     ap.add_argument("--weights")
     ap.add_argument("--first", default="a")
-    ap.add_argument("--second", default="b")
+    ap.add_argument("--second", default="c")
     ap.add_argument("--val", default=os.path.join(E.ROOT, "data", "p5_val"))
     ap.add_argument("--idd", default=os.path.join(E.ROOT, "data", "virtual", "idd"))
     ap.add_argument("--results", default=os.path.join(E.ROOT, "results", "p8.json"))

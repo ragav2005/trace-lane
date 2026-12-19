@@ -66,7 +66,7 @@ def main() -> None:
     c, alarms, size = g["p8_ego_road"], g["training_alarms"], tuple(g["p7_baselines"]["input_hw"][::-1])
     at = lambda *p: os.path.join(track.ROOT, *p)  # noqa: E731
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--road", required=True, help="road label folder (P6's, or the second round's)")
+    ap.add_argument("--road", required=True, help="road label folder (P6's, or version C's)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--ego", default=at("runs", "labels_p6", "ego"))
     ap.add_argument("--images", default=at("runs", "labels_p4", "images"))
