@@ -641,5 +641,23 @@
   },
   "answered": 254,
   "agree": 253
+ },
+ "map_test_errors": {
+  "model": "c",
+  "analysis": "after the test",
+  "frames_with_lane_by_map_answer": {
+   "one_way": 38,
+   "two_way": 41,
+   "unknown": 12
+  },
+  "share_of_missed_pixels": {
+   "one_way": 0.61,
+   "two_way": 0.28,
+   "unknown": 0.11
+  },
+  "one_way_frames_with_a_gap_between_ego_and_opposite_lane": 17,
+  "iou_of_the_rule_on_two_way_frames": 0.568,
+  "frames_with_false_lane": 14,
+  "share_of_false_pixels_in_frames_without_lane": 0.37
  }
 }

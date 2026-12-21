@@ -553,3 +553,12 @@
   - **Speed on the laptop CPU:** about 2 ms per map lookup, needed once per GPS fix, and 5 ms per frame for the rule.
   - Cost: the output needs GPS and an offline map, and depends on the map being right.
   - Limits and the single test run are in `PREREGISTRATION.md`.
+- **Fourth method, test result: FAIL (`results/p9_map_test.json`, run once).** 197 frames, 91 with an opposite lane, model C.
+  - IoU 0.370 [0.301, 0.438], limit 0.50: FAIL. It is also below the expected range (0.48 to 0.62). Precision 0.584, recall 0.503. Day 0.299, night 0.455, dusk 0.426 (7 frames).
+  - Gain over the rule in every frame (0.268): +10.3 points [4.7, 15.8], over whole recording days [1.5, 14.1]: PASS. A lane is falsely marked in 14 of the 106 frames without one, instead of 102.
+  - Model A: 0.355 against 0.258, the same picture.
+- **Why (frames viewed after the test, `results/p9.json`, key `map_test_errors`):**
+  - 38 of the 91 frames with an opposite lane are one-way on the map, against 5 of 28 on validation. They hold 0.61 of the missed pixels. In 17 of them the hand label is a far carriageway past a divider. Most of the others are busy streets where no divider is visible but the map gives a one-way line.
+  - Even with the layout known from the hand labels the rule reaches only 0.444 here (0.598 on validation). The rest is geometry: a wide or multi-lane own side is counted as opposite, a car driving right of the centre line shifts the whole lane, and at night the road output misses the far edge.
+  - The validation frames were too few and too kind for this output: the method was found on them, and its score fell by 21 points.
+- **Decision: P9 is closed with a negative result.** The opposite lane is not a supported output; MSV-1 (ego lane + road) stands. The map rule stays in the repository as an experiment: it removes most false lanes, but misses its limit. The test frames are not used again for this output.
