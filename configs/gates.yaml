@@ -325,3 +325,11 @@ p9_map:                                # P9: opposite lane = road right of the e
   models: [c, a]                       # the first one is the main model: the rule was developed on its outputs
   min_iou: 0.50                        # test frames; the same limit as for the trained output
   # the 95% interval of the gain over the rule in every frame must be above zero
+p10_deploy:                            # P10: fixed before the trained model was exported
+  model: a                             # the main model of P8; thresholds and weights are in p8_test
+  calibration_images: 512              # training images only
+  seed: 0
+  parity_images: 100
+  max_parity_diff: 0.001               # largest probability difference between PyTorch and ONNX FP32
+  max_int8_loss_points: 1.0            # IoU points on the 50 validation frames, for ego and for road
+  max_p99_ms: 66                       # end to end on the laptop CPU, plugged in

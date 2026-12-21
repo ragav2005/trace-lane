@@ -562,3 +562,22 @@
   - Even with the layout known from the hand labels the rule reaches only 0.444 here (0.598 on validation). The rest is geometry: a wide or multi-lane own side is counted as opposite, a car driving right of the centre line shifts the whole lane, and at night the road output misses the far edge.
   - The validation frames were too few and too kind for this output: the method was found on them, and its score fell by 21 points.
 - **Decision: P9 is closed with a negative result.** The opposite lane is not a supported output; MSV-1 (ego lane + road) stands. The map rule stays in the repository as an experiment: it removes most false lanes, but misses its limit. The test frames are not used again for this output.
+- **Future work, not part of this version: a small opposite-lane head.** Model A stays frozen, so ego and road cannot change; a small head reads its features. Training a third output with the shared network did not clearly hurt the other two, so the aim is better labels, not separation.
+  - Label source to try first: nuScenes. Its map gives lanes with a direction of travel and can be drawn into the front camera image, so the opposite lane needs no hand labels of ours. Part of it is from Singapore, where traffic also keeps left. The projection is not always exact (the localisation is 2D) and the use is non-commercial.
+  - BDD100K does not fit: its "alternative" area is a lane the driver may change into, not the oncoming one.
+  - Open question: whether Singapore roads help on unmarked Indian roads. It needs new hand-labelled test frames, because the present ones have been used for this output.
+
+## P10 — Laptop deployment
+
+- **Limits (`configs/gates.yaml`, `p10_deploy`), set before the trained model was exported:** ONNX equals PyTorch within 0.001 on 100 images; INT8 loses at most 1 IoU point for ego and for road on the 50 validation frames; end-to-end p99 at most 66 ms on the laptop CPU.
+- **Export of model A (`results/p10.json`):** 768x448 passes. Largest probability difference 8e-6; INT8 changes ego by -0.5 points and road by +0.6, and the file shrinks from 30.6 to 7.9 MB. Calibration: 512 training images, spread over both datasets and all light conditions.
+- **640x352 is not used:** the model was trained at 768x448. At the smaller size FP32 gives ego 0.573 and road 0.721 (0.704 and 0.794 at full size), and INT8 loses another 1.3 and 1.8 points, which fails the limit.
+- **Speed on the laptop (`results/p10.json`, `latency`): target met.** AMD Ryzen 7 5700U, 8 threads, INT8 at 768x448, batch 1, real video frames, timed from the decoded frame to the two masks:
+
+  | Run | Frames | p50 | p95 | p99 | FPS |
+  |---|---|---|---|---|---|
+  | Plugged in, performance mode | 2,000 | 43.5 ms | 49.3 ms | 51.0 ms | 22.8 |
+  | Plugged in, 10 minutes | 11,515 | 44.6 ms | 50.4 ms | 52.3 ms | 22.0 |
+  | Battery, balanced mode | 2,000 | 47.9 ms | 54.0 ms | 55.8 ms | 20.5 |
+
+  Over 10 minutes p99 rises by 4.7% from the first to the last minute (51.2 to 53.6 ms), below the 20% at which the slowed-down number would become the headline. The network takes 37 of the 43.5 ms.

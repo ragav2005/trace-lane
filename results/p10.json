@@ -1,0 +1,185 @@
+{
+ "export_768x448": {
+  "model": "a",
+  "weights_sha256": "5c85b5db9b8f8c809188ab73ac35efd3760d2295650343f66cc2c49ac44c9ac5",
+  "max_probability_difference": 7.7e-06,
+  "int8_against_fp32_val": {
+   "ego": {
+    "first": 0.7037,
+    "second": 0.699,
+    "gain_points": -0.47,
+    "gain_ci95": [
+     -1.51,
+     0.55
+    ],
+    "prob_better": 0.194
+   },
+   "road": {
+    "first": 0.7935,
+    "second": 0.7999,
+    "gain_points": 0.64,
+    "gain_ci95": [
+     0.17,
+     1.16
+    ],
+    "prob_better": 0.996
+   }
+  },
+  "files": {
+   "fp32": {
+    "mb": 30.6,
+    "sha256": "53d935e6d4dccaecb0f9ec8e4dbca39f648b3c8367ca3f76dfcad285621a8430"
+   },
+   "int8": {
+    "mb": 7.9,
+    "sha256": "7b27441e0a3fa9b1c7552c356f12dbb5c5dc6d6d90b33eee30cceb611833ada9"
+   }
+  },
+  "checks": {
+   "onnx_matches_pytorch": "PASS",
+   "int8_ego": "PASS",
+   "int8_road": "PASS"
+  }
+ },
+ "export_640x352": {
+  "model": "a",
+  "weights_sha256": "5c85b5db9b8f8c809188ab73ac35efd3760d2295650343f66cc2c49ac44c9ac5",
+  "max_probability_difference": 6.2e-06,
+  "int8_against_fp32_val": {
+   "ego": {
+    "first": 0.5726,
+    "second": 0.5596,
+    "gain_points": -1.3,
+    "gain_ci95": [
+     -2.97,
+     0.4
+    ],
+    "prob_better": 0.063
+   },
+   "road": {
+    "first": 0.7214,
+    "second": 0.7035,
+    "gain_points": -1.78,
+    "gain_ci95": [
+     -2.48,
+     -1.12
+    ],
+    "prob_better": 0.0
+   }
+  },
+  "files": {
+   "fp32": {
+    "mb": 30.6,
+    "sha256": "e1493d4a727c4c9cc9e19a03678c76263fa033aa16b15180ce31912bb7093e73"
+   },
+   "int8": {
+    "mb": 7.9,
+    "sha256": "9b16b78c2ee10ca8b0966265188490504a44ef39b82f9f6fdee30ec536f9b242"
+   }
+  },
+  "checks": {
+   "onnx_matches_pytorch": "PASS",
+   "int8_ego": "FAIL",
+   "int8_road": "FAIL"
+  }
+ },
+ "latency": {
+  "plugged_in": {
+   "model": "a",
+   "precision": "int8",
+   "size": "768x448",
+   "threads": 8,
+   "machine": {
+    "cpu": "AMD Ryzen 7 5700U with Radeon Graphics",
+    "ram_gb": 6.6,
+    "os": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
+    "onnxruntime": "1.32.0",
+    "governor": "performance",
+    "power_profile": "performance",
+    "plugged_in": true
+   },
+   "frames": 2000,
+   "p50_ms": 43.5,
+   "p95_ms": 49.3,
+   "p99_ms": 51.0,
+   "fps": 22.8,
+   "stages_p50_ms": {
+    "camera": 1.7,
+    "input": 3.5,
+    "model": 37.4,
+    "masks": 0.6
+   },
+   "target_p99_ms": 66,
+   "target_met": true
+  },
+  "plugged_in_10min": {
+   "model": "a",
+   "precision": "int8",
+   "size": "768x448",
+   "threads": 8,
+   "machine": {
+    "cpu": "AMD Ryzen 7 5700U with Radeon Graphics",
+    "ram_gb": 6.6,
+    "os": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
+    "onnxruntime": "1.32.0",
+    "governor": "performance",
+    "power_profile": "performance",
+    "plugged_in": true
+   },
+   "frames": 11515,
+   "p50_ms": 44.6,
+   "p95_ms": 50.4,
+   "p99_ms": 52.3,
+   "fps": 22.0,
+   "stages_p50_ms": {
+    "camera": 1.7,
+    "input": 3.6,
+    "model": 38.6,
+    "masks": 0.6
+   },
+   "target_p99_ms": 66,
+   "target_met": true,
+   "first_minute": {
+    "p50_ms": 43.8,
+    "p95_ms": 49.4,
+    "p99_ms": 51.2,
+    "fps": 22.4
+   },
+   "last_minute": {
+    "p50_ms": 45.7,
+    "p95_ms": 51.9,
+    "p99_ms": 53.6,
+    "fps": 21.4
+   },
+   "p99_rise": 0.047
+  },
+  "battery": {
+   "model": "a",
+   "precision": "int8",
+   "size": "768x448",
+   "threads": 8,
+   "machine": {
+    "cpu": "AMD Ryzen 7 5700U with Radeon Graphics",
+    "ram_gb": 6.6,
+    "os": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
+    "onnxruntime": "1.32.0",
+    "governor": "powersave",
+    "power_profile": "balanced",
+    "plugged_in": false
+   },
+   "frames": 2000,
+   "p50_ms": 47.9,
+   "p95_ms": 54.0,
+   "p99_ms": 55.8,
+   "fps": 20.5,
+   "stages_p50_ms": {
+    "camera": 1.7,
+    "input": 3.6,
+    "model": 41.8,
+    "masks": 0.6
+   },
+   "target_p99_ms": 66,
+   "target_met": true
+  }
+ }
+}
