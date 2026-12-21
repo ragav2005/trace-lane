@@ -48,7 +48,7 @@ id,dataset,clip,set,brightness_tag,condition
 47,meteor,REC_2020_10_10_07_18_57_F,train,day,night
 48,meteor,REC_2020_10_10_19_36_20_F,train,day,day
 49,meteor,REC_2020_10_10_23_01_26_F,train,day,day
-50,meteor,REC_2020_10_10_23_19_26_F,train,night,night
+50,meteor,REC_2020_10_10_23_19_26_F,train,night,day
 51,meteor,REC_2020_10_10_23_20_26_F,train,day,day
 52,meteor,REC_2020_10_10_23_21_26_F,train,day,day
 53,meteor,REC_2020_10_10_23_22_26_F,train,day,day

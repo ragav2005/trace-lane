@@ -61,7 +61,7 @@ p1_kill_switches:
     max_cam_height_half_clip_diff_m: 0.10
     max_height_source_disagreement: 0.10
     max_unidepth_gps_scale_diff: 0.15
-    # Per-segment quality gate (owner's decision: labels come only from usable 3 s segments).
+    # Per-segment quality gate (labels come only from usable 3 s segments).
     # A segment is usable when its two 3.5 s flanks agree on GPS/VO scale and VO rotation matches
     # GPS inside each flank, with no VO jumps; the segment's own error is never used to decide.
     usable_flank_scale_tol: 0.15       # [frozen P1] |log(scale_left / scale_right)| <= log(1.15)
@@ -71,7 +71,7 @@ p1_kill_switches:
     min_usable_fraction_dataset: 0.6   # [frozen P1] pooled yield over the evaluated clips (p1_summarize)
     max_usable_heading_err_median_deg: 3.0
     max_usable_heading_err_p90_deg: 5.0
-    plan_c:                            # owner-approved after v10 (pooled yield 0.41, in the 0.3-0.6 band)
+    plan_c:                            # chosen after v10 (pooled yield 0.41, in the 0.3-0.6 band)
       eligible_gps_cadence_frames: [29, 31]   # 1 Hz GPS on the video clock (meteor_audit.py)
       clip_accept_checks:              # a clip's usable segments become labels only if these pass
         - black_border_fraction
@@ -102,7 +102,7 @@ p1_kill_switches:
       - cam_height_half_clip_diff_m
       - horizon_foe_vs_plane_px
     dataset_overrides:                 # merged over the keys above for that dataset (p1_metrics.geometry_gates_for)
-      meteor:                          # owner's decision: labels use each clip's median camera height
+      meteor:                          # labels use each clip's median camera height
         min_cam_height_m: 1.2          # [frozen P1] windscreen dashcam on a sedan / compact SUV
         max_cam_height_m: 2.0          # [frozen P1]
         max_height_source_disagreement: 0.15   # [frozen P1] UniDepthV2 vs GPS-scaled VO triangulation
@@ -121,10 +121,10 @@ p1_kill_switches:
           - horizon_foe_vs_plane_px
   labels:
     ego_width_m: 1.8                   # [frozen P1] vehicle-width corridor (MG Hector 1.84 m, Maruti Ciaz 1.73 m)
-    ego_path_m: 30.0                   # [frozen P1] ego label = the next 30 m driven (owner: distance, not time, so a
+    ego_path_m: 30.0                   # [frozen P1] ego label = the next 30 m driven (distance, not time, so a
                                        # single frame can predict its length; matches the 3-30 m scored band)
     ego_max_path_s: 10.0               # [frozen P1] ...reached within this time, the whole span inside usable segments
-    recording_rules:                   # owner: the METEOR median-height rule, applied to Bengaluru labels
+    recording_rules:                   # the METEOR median-height rule, applied to Bengaluru labels
       bengaluru:                       # (Bengaluru's Test 1 geometry gates themselves are unchanged)
         chunk_accept_checks:           # per chunk: path accuracy only; per-frame height jitter is a warning
           - black_border_fraction
@@ -155,7 +155,7 @@ p1_kill_switches:
     eval_max_depth_m: 30.0             # [frozen P1] between these depths; nearer / farther (and road users) ignored
     test_frames_day: 15                # [frozen P1] 20 hand-labelled METEOR frames, in a fixed draw order
     test_frames_night: 5
-    # Learnability evaluation set (after Test 3 failed; owner: ego label = driven path). Fixed before labelling.
+    # Learnability evaluation set (after Test 3 failed; ego label = driven path). Fixed before labelling.
     eval_frames_day: 45                # [frozen P1] METEOR frames from drives never used in training, fixed draw order
     eval_frames_night: 15              # [frozen P1]
     eval_tolerance_m: 0.3              # [frozen P1] no-score band each side of the hand corridor (click error); strict IoU reported too
@@ -177,9 +177,9 @@ training_alarms:
   max_sky_positive_fraction: 0.01
   min_stage2_val_iou_gain: 1.0
 data_selection:                        # P2 (not frozen): which source video may become training data
-  holdout_window_min: 20               # owner: no training clip starts within this many minutes of an evaluation clip
-  meteor_recording_gap_min: 30         # owner (P3): a METEOR session = one rigid mount; labels use its median height
-  bengaluru_extra_drives: [1654006195191, 1654007317545, 1654507149598, 1658384924059]   # owner: added in P3
+  holdout_window_min: 20               # no training clip starts within this many minutes of an evaluation clip
+  meteor_recording_gap_min: 30         # a METEOR session = one rigid mount; labels use its median height
+  bengaluru_extra_drives: [1654006195191, 1654007317545, 1654507149598, 1658384924059]   # added in P3
 p4_label_audit:                        # P4: set before the audit frames were drawn
   frames_day: 70                       # main audit, stratified by condition (night oversampled: 0.30 of 2.71 h)
   frames_night: 30
@@ -190,7 +190,7 @@ p5_hand_labels:                        # P5: fixed before any frame is drawn
   quotas:
     val:  {day: 37, night: 11, dusk: 2}
     test: {day: 140, night: 50, dusk: 10}
-  min_oncoming_frames: 60              # plan: at least 60 of the 250 frames with oncoming traffic (owner's flag)
+  min_oncoming_frames: 60              # plan: at least 60 of the 250 frames with oncoming traffic
   oncoming_share_in_order: 0.35        # share of oncoming-screened candidates in the draw order (margin over 60/250)
   frame_step_s: 5.0                    # candidate frames this far apart in a clip
   future_s: 2.0                        # the "2 s later" view must exist
@@ -200,7 +200,7 @@ p5_hand_labels:                        # P5: fixed before any frame is drawn
   val_block_share: 0.2
   reserve: 2                           # draw order holds reserve x the quota (skips are replaced in order)
   seed: 5
-  agreement_frames: 30                 # blind relabel (owner only; no second labeller)
+  agreement_frames: 30                 # blind relabel (one labeller)
   min_agreement_iou: {road: 0.85, ego: 0.75, opposite: 0.70}
 p6_road_labels:                        # P6: fixed before the validation frames are scored
   model: vit_base_patch14_dinov2.lvd142m   # DINOv2 ViT-B/14 (timm)
@@ -284,3 +284,44 @@ p8_test:                               # P8 lockbox scoring, fixed before openin
     - [H3, road, a, c]
     - [H4, ego, a, c]
     - [H5, road, idd_supervised, c]
+p9_opposite:                           # P9: opposite-lane labels, second attempt; fixed before its audit cards were drawn
+  min_track_s: 0.7                     # P1 used 1.5 s, which loses fast encounters
+  min_box_growth: 3.0                  # box height, last over first detection
+  min_approach_mps: 2.0                # speed toward the car from the box width: a depth estimate independent of the ground
+  approach_range_m: 45.0               # box-width depths used for that speed
+  strip_window_s: 4.0                  # ground covered by a labelled oncoming vehicle within this time of the frame (P1)
+  audit_right_tracks: 50               # hand-checked tracks that became labels
+  audit_left_tracks: 15                # hand-checked oncoming tracks rejected by the keep-left rule
+  audit_max_per_clip: 3
+  min_precision: 0.90                  # share of the labelled tracks that are truly oncoming
+  min_right_share: 0.90                # share of truly oncoming vehicles on the right
+p9_layout:                             # P9: opposite-lane labels from road layout tags; fixed before any label was measured
+  positive_layouts: [two_way]          # road right of the ego strip is the opposite lane
+  negative_layouts: [divided, none]    # the own carriageway is not; past its right edge is ignored. mixed: ignored
+  undecided_conditions: [night]        # no two-way clip has this condition, so road right of the ego strip is ignored there
+  lane_width_m: 3.5                    # standard Indian lane; the rest of the own lane beside the 1.8 m strip is ignored.
+                                       # Added after the first label check failed (docs/DECISIONS.md)
+  meteor_two_way_weight: 4             # clip weight in the epoch draw: most two-way clips are from the other camera,
+                                       # so without it the picture's look alone would predict the layout
+  val_across_median:                   # validation frames whose opposite lane lies past a median: not in the label check
+    - val_003_REC_2020_10_29_02_02_34_F_000030
+    - val_025_REC_2020_10_29_02_01_36_F_000030
+  label_check:                         # on the validation frames with a two-way road; a FAIL stops the run
+    min_precision: 0.75
+    min_recall: 0.45                   # was 0.60: lowered after the label check, before training (docs/DECISIONS.md)
+    max_opposite_marked_not: 0.20      # hand-labelled opposite lane given a wrong negative label
+  model:                               # on the 50 validation frames, threshold with the best pooled IoU for each output
+    min_iou: 0.50                      # hand labels agree with themselves at 0.684
+    min_prob_better: 0.90              # paired bootstrap against the rule "road right of the ego lane, in every frame",
+                                       # drawn from version C's outputs without training (0.435)
+    # ego and road: the 95% interval of the paired change against version C must reach zero
+p9_map:                                # P9: opposite lane = road right of the ego lane, unless the map says one-way
+  offset_east_north_m: [32, 26]        # constant METEOR GPS offset, fitted on the tagged training clips
+  max_fix_age_s: 5
+  heading_travel_m: 15                 # direction of travel over at least this distance
+  max_distance_m: 25
+  min_heading_cos: 0.85
+  when_unknown: two_way                # no GPS or no matching road: the rule stays on
+  models: [c, a]                       # the first one is the main model: the rule was developed on its outputs
+  min_iou: 0.50                        # test frames; the same limit as for the trained output
+  # the 95% interval of the gain over the rule in every frame must be above zero

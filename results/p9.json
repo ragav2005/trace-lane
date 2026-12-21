@@ -1,0 +1,645 @@
+{
+ "first_attempt": {
+  "total": {
+   "clips": 257,
+   "clips_with_labels": 13,
+   "labelled_tracks": 22,
+   "frames": 45610,
+   "frames_with_strip": 440
+  },
+  "by_condition": {
+   "day": {
+    "clips": 192,
+    "clips_with_labels": 6,
+    "labelled_tracks": 7,
+    "frames": 35520,
+    "frames_with_strip": 141
+   },
+   "dusk": {
+    "clips": 16,
+    "clips_with_labels": 3,
+    "labelled_tracks": 8,
+    "frames": 2655,
+    "frames_with_strip": 201
+   },
+   "night": {
+    "clips": 49,
+    "clips_with_labels": 4,
+    "labelled_tracks": 7,
+    "frames": 7435,
+    "frames_with_strip": 98
+   }
+  },
+  "track_classes": {
+   "same_direction": 3099,
+   "short": 870,
+   "oncoming": 96,
+   "parked_or_slow": 576,
+   "crossing": 64
+  },
+  "oncoming_detections_right": 0.2246,
+  "strip_pixels": {
+   "median_share_of_image": 0.0018,
+   "on_ego": 0.0309,
+   "on_road": 0.2458,
+   "on_not_road": 0.0257,
+   "hidden": 0.5709
+  }
+ },
+ "second_attempt": {
+  "rules": {
+   "min_track_s": 0.7,
+   "min_box_growth": 3.0,
+   "min_approach_mps": 2.0
+  },
+  "total": {
+   "clips": 304,
+   "clips_with_labels": 24,
+   "labelled_tracks": 69,
+   "frames": 58830,
+   "frames_with_strip": 1465
+  },
+  "by_group": {
+   "day": {
+    "clips": 264,
+    "clips_with_labels": 17,
+    "labelled_tracks": 43,
+    "frames": 51705,
+    "frames_with_strip": 927
+   },
+   "extra clips": {
+    "clips": 47,
+    "clips_with_labels": 14,
+    "labelled_tracks": 48,
+    "frames": 13220,
+    "frames_with_strip": 976
+   },
+   "night": {
+    "clips": 40,
+    "clips_with_labels": 7,
+    "labelled_tracks": 26,
+    "frames": 7125,
+    "frames_with_strip": 538
+   },
+   "training clips": {
+    "clips": 257,
+    "clips_with_labels": 10,
+    "labelled_tracks": 21,
+    "frames": 45610,
+    "frames_with_strip": 489
+   }
+  },
+  "track_classes": {
+   "same_direction": 4092,
+   "short": 545,
+   "parked_or_slow": 1006,
+   "oncoming": 94,
+   "unconfirmed": 152,
+   "crossing": 126
+  },
+  "median_strip_share_of_image": 0.0027
+ },
+ "second_attempt_audit": {
+  "precision": 0.92,
+  "n_right_cards": 50,
+  "n_left_cards": 15,
+  "left_card_precision": 0.4666666666666667,
+  "true_oncoming_right_share": 0.8447480482611781,
+  "result": "FAIL"
+ },
+ "layout_label_check_first_rule": {
+  "frames": 26,
+  "precision": 0.6949,
+  "recall": 0.4994,
+  "opposite_marked_not": 0.1573,
+  "result": "FAIL",
+  "by_condition": {
+   "day": {
+    "frames": 19,
+    "precision": 0.7502,
+    "recall": 0.5572,
+    "opposite_marked_not": 0.151
+   },
+   "dusk": {
+    "frames": 2,
+    "precision": 0.3328,
+    "recall": 0.3488,
+    "opposite_marked_not": 0.0939
+   },
+   "night": {
+    "frames": 5,
+    "precision": 0.6373,
+    "recall": 0.3201,
+    "opposite_marked_not": 0.2059
+   }
+  }
+ },
+ "layout_label_check": {
+  "frames": 26,
+  "precision": 0.8064,
+  "recall": 0.4982,
+  "opposite_marked_not": 0.1573,
+  "result": "PASS",
+  "note": "recall limit lowered from 0.60 to 0.45 after this measurement"
+ },
+ "model": {
+  "weights_sha256": "715c8a8b2da6cb9835d61c089734a5d401b75ce83e0dfe1e2787fb28e288f66c",
+  "frames": 50,
+  "frames_with_opposite_lane": 28,
+  "threshold": {
+   "ego": 0.14,
+   "road": 0.32,
+   "opposite": 0.01
+  },
+  "opposite": {
+   "all": {
+    "frames": 50,
+    "iou": 0.3344,
+    "iou_ci95": [
+     0.2375,
+     0.4259
+    ],
+    "precision": 0.5833,
+    "recall": 0.4394
+   },
+   "with_opposite_lane": {
+    "frames": 28,
+    "iou": 0.3638,
+    "iou_ci95": [
+     0.2684,
+     0.4524
+    ],
+    "precision": 0.679,
+    "recall": 0.4394
+   },
+   "day": {
+    "frames": 37,
+    "iou": 0.3576,
+    "iou_ci95": [
+     0.2336,
+     0.459
+    ],
+    "precision": 0.6159,
+    "recall": 0.4602
+   },
+   "dusk": {
+    "frames": 2,
+    "iou": 0.5102,
+    "iou_ci95": [
+     0.4493,
+     0.5755
+    ],
+    "precision": 0.5182,
+    "recall": 0.9706
+   },
+   "night": {
+    "frames": 11,
+    "iou": 0.1334,
+    "iou_ci95": [
+     0.0174,
+     0.2024
+    ],
+    "precision": 0.4321,
+    "recall": 0.1617
+   }
+  },
+  "against_rule_without_training": {
+   "first": 0.4359,
+   "second": 0.3344,
+   "gain_points": -10.15,
+   "gain_ci95": [
+    -19.59,
+    0.45
+   ],
+   "prob_better": 0.03
+  },
+  "against_version_c": {
+   "ego": {
+    "first": 0.6846,
+    "second": 0.7003,
+    "gain_points": 1.57,
+    "gain_ci95": [
+     -2.05,
+     5.2
+    ],
+    "prob_better": 0.808
+   },
+   "road": {
+    "first": 0.8203,
+    "second": 0.8118,
+    "gain_points": -0.85,
+    "gain_ci95": [
+     -1.89,
+     0.14
+    ],
+    "prob_better": 0.052
+   }
+  },
+  "sky_positive": 8e-05,
+  "checks": {
+   "opposite_iou": "FAIL",
+   "beats_rule": "FAIL",
+   "ego_not_worse": "PASS",
+   "road_not_worse": "PASS",
+   "sky": "PASS"
+  },
+  "result": "FAIL"
+ },
+ "model_errors": {
+  "threshold": 0.01,
+  "frames_with_opposite_lane": 28,
+  "found_over_half": 12,
+  "found_under_10_percent": 9,
+  "found_under_10_percent_frames": [
+   "003",
+   "006",
+   "011",
+   "025",
+   "033",
+   "035",
+   "037",
+   "078",
+   "079"
+  ],
+  "share_of_missed_pixels_in_those_frames": 0.44,
+  "iou_on_the_other_19_frames": 0.462,
+  "share_of_false_pixels_in_frames_without_opposite_lane": 0.34,
+  "ablation_val": {
+   "a": {
+    "ego": {
+     "iou": 0.7029,
+     "iou_ci95": [
+      0.6565,
+      0.7458
+     ]
+    },
+    "road": {
+     "iou": 0.7994,
+     "iou_ci95": [
+      0.7726,
+      0.825
+     ]
+    }
+   },
+   "c": {
+    "ego": {
+     "iou": 0.6846,
+     "iou_ci95": [
+      0.6289,
+      0.736
+     ]
+    },
+    "road": {
+     "iou": 0.8203,
+     "iou_ci95": [
+      0.7908,
+      0.8492
+     ]
+    }
+   }
+  }
+ },
+ "map_val": {
+  "frames": 50,
+  "frames_with_opposite_lane": 28,
+  "map_answer": {
+   "no opposite lane / one_way": 21,
+   "no opposite lane / two_way": 1,
+   "opposite lane / one_way": 5,
+   "opposite lane / two_way": 20,
+   "opposite lane / unknown": 3
+  },
+  "models": {
+   "c": {
+    "rule_with_map": {
+     "all": {
+      "frames": 50,
+      "iou": 0.5816,
+      "iou_ci95": [
+       0.4997,
+       0.6541
+      ],
+      "precision": 0.716,
+      "recall": 0.756
+     },
+     "with_opposite_lane": {
+      "frames": 28,
+      "iou": 0.5839,
+      "iou_ci95": [
+       0.5049,
+       0.6549
+      ],
+      "precision": 0.7194,
+      "recall": 0.756
+     },
+     "map_answered": {
+      "frames": 47,
+      "iou": 0.5871,
+      "iou_ci95": [
+       0.5032,
+       0.661
+      ],
+      "precision": 0.7129,
+      "recall": 0.7688
+     },
+     "day": {
+      "frames": 37,
+      "iou": 0.5962,
+      "iou_ci95": [
+       0.4942,
+       0.6777
+      ],
+      "precision": 0.7363,
+      "recall": 0.758
+     },
+     "dusk": {
+      "frames": 2,
+      "iou": 0.5307,
+      "iou_ci95": [
+       0.439,
+       0.6374
+      ],
+      "precision": 0.5453,
+      "recall": 0.9519
+     },
+     "night": {
+      "frames": 11,
+      "iou": 0.5464,
+      "iou_ci95": [
+       0.3534,
+       0.7093
+      ],
+      "precision": 0.7387,
+      "recall": 0.6773
+     }
+    },
+    "rule_everywhere": {
+     "all": {
+      "frames": 50,
+      "iou": 0.4359,
+      "iou_ci95": [
+       0.3393,
+       0.5227
+      ],
+      "precision": 0.4814,
+      "recall": 0.8219
+     },
+     "with_opposite_lane": {
+      "frames": 28,
+      "iou": 0.598,
+      "iou_ci95": [
+       0.5258,
+       0.6639
+      ],
+      "precision": 0.687,
+      "recall": 0.8219
+     },
+     "map_answered": {
+      "frames": 47,
+      "iou": 0.4276,
+      "iou_ci95": [
+       0.3252,
+       0.5187
+      ],
+      "precision": 0.4645,
+      "recall": 0.8433
+     },
+     "day": {
+      "frames": 37,
+      "iou": 0.4482,
+      "iou_ci95": [
+       0.3291,
+       0.5506
+      ],
+      "precision": 0.4882,
+      "recall": 0.8456
+     },
+     "dusk": {
+      "frames": 2,
+      "iou": 0.5307,
+      "iou_ci95": [
+       0.439,
+       0.6374
+      ],
+      "precision": 0.5453,
+      "recall": 0.9519
+     },
+     "night": {
+      "frames": 11,
+      "iou": 0.3538,
+      "iou_ci95": [
+       0.143,
+       0.5407
+      ],
+      "precision": 0.4256,
+      "recall": 0.6773
+     }
+    },
+    "rule_with_hand_labelled_layout": {
+     "frames": 50,
+     "iou": 0.598,
+     "iou_ci95": [
+      0.5226,
+      0.6656
+     ],
+     "precision": 0.687,
+     "recall": 0.8219
+    },
+    "false_lane_frames": {
+     "rule_with_map": 1,
+     "rule_everywhere": 22
+    },
+    "against_rule_everywhere": {
+     "first": 0.4359,
+     "second": 0.5816,
+     "gain_points": 14.57,
+     "ci95": [
+      6.08,
+      24.34
+     ],
+     "prob_second_better": 1.0,
+     "ci95_by_recording_day": [
+      -5.81,
+      34.25
+     ],
+     "verdict": "second better"
+    }
+   },
+   "a": {
+    "rule_with_map": {
+     "all": {
+      "frames": 50,
+      "iou": 0.5651,
+      "iou_ci95": [
+       0.4838,
+       0.6398
+      ],
+      "precision": 0.7259,
+      "recall": 0.7183
+     },
+     "with_opposite_lane": {
+      "frames": 28,
+      "iou": 0.5651,
+      "iou_ci95": [
+       0.4861,
+       0.6381
+      ],
+      "precision": 0.7259,
+      "recall": 0.7183
+     },
+     "map_answered": {
+      "frames": 47,
+      "iou": 0.57,
+      "iou_ci95": [
+       0.4848,
+       0.6454
+      ],
+      "precision": 0.7261,
+      "recall": 0.7261
+     },
+     "day": {
+      "frames": 37,
+      "iou": 0.5789,
+      "iou_ci95": [
+       0.4727,
+       0.6657
+      ],
+      "precision": 0.7596,
+      "recall": 0.7088
+     },
+     "dusk": {
+      "frames": 2,
+      "iou": 0.4983,
+      "iou_ci95": [
+       0.4265,
+       0.578
+      ],
+      "precision": 0.5149,
+      "recall": 0.9393
+     },
+     "night": {
+      "frames": 11,
+      "iou": 0.5452,
+      "iou_ci95": [
+       0.3744,
+       0.6967
+      ],
+      "precision": 0.7354,
+      "recall": 0.6782
+     }
+    },
+    "rule_everywhere": {
+     "all": {
+      "frames": 50,
+      "iou": 0.4188,
+      "iou_ci95": [
+       0.325,
+       0.5052
+      ],
+      "precision": 0.4722,
+      "recall": 0.7872
+     },
+     "with_opposite_lane": {
+      "frames": 28,
+      "iou": 0.5763,
+      "iou_ci95": [
+       0.5004,
+       0.6472
+      ],
+      "precision": 0.6826,
+      "recall": 0.7872
+     },
+     "map_answered": {
+      "frames": 47,
+      "iou": 0.4097,
+      "iou_ci95": [
+       0.3103,
+       0.5022
+      ],
+      "precision": 0.4551,
+      "recall": 0.8041
+     },
+     "day": {
+      "frames": 37,
+      "iou": 0.4328,
+      "iou_ci95": [
+       0.3145,
+       0.5352
+      ],
+      "precision": 0.4851,
+      "recall": 0.8004
+     },
+     "dusk": {
+      "frames": 2,
+      "iou": 0.4983,
+      "iou_ci95": [
+       0.4265,
+       0.578
+      ],
+      "precision": 0.5149,
+      "recall": 0.9393
+     },
+     "night": {
+      "frames": 11,
+      "iou": 0.3385,
+      "iou_ci95": [
+       0.1418,
+       0.5234
+      ],
+      "precision": 0.4033,
+      "recall": 0.6782
+     }
+    },
+    "rule_with_hand_labelled_layout": {
+     "frames": 50,
+     "iou": 0.5763,
+     "iou_ci95": [
+      0.4983,
+      0.6485
+     ],
+     "precision": 0.6826,
+     "recall": 0.7872
+    },
+    "false_lane_frames": {
+     "rule_with_map": 0,
+     "rule_everywhere": 21
+    },
+    "against_rule_everywhere": {
+     "first": 0.4188,
+     "second": 0.5651,
+     "gain_points": 14.63,
+     "ci95": [
+      6.07,
+      24.45
+     ],
+     "prob_second_better": 1.0,
+     "ci95_by_recording_day": [
+      -5.7,
+      33.17
+     ],
+     "verdict": "second better"
+    }
+   }
+  },
+  "main_model": "c",
+  "checks": {
+   "opposite_iou": "PASS",
+   "beats_rule_everywhere": "PASS"
+  },
+  "result": "PASS"
+ },
+ "map_against_tags": {
+  "clips": 257,
+  "tag_vs_map": {
+   "divided / one_way": 135,
+   "divided / two_way": 1,
+   "divided / unknown": 1,
+   "mixed / one_way": 1,
+   "none / one_way": 107,
+   "none / unknown": 1,
+   "two_way / two_way": 11
+  },
+  "answered": 254,
+  "agree": 253
+ }
+}

@@ -62,3 +62,43 @@ Five comparisons are made without a correction for their number.
 - Opposite lane is not part of this test. The same frames will be used once more for the P9 model, which must be
   pre-registered separately and will not be tuned on what is seen here.
 - IDD val is not part of the lockbox; those scores are already in `results/p8.json`.
+
+---
+
+# Pre-registration: opposite lane with a road map (P9)
+
+Written before any opposite-lane output is scored on the test frames. The frames were opened once, for the ego and road
+scores of P8; their opposite-lane labels have not been compared with any output.
+
+## Method
+
+- **Input:** camera, GPS and an offline OpenStreetMap extract. This is not a camera-only result.
+- **Rule:** the road right of the ego lane is the opposite lane, unless the map says the road is one-way. Ego lane and
+  road come from the P8 model, unchanged. No opposite lane was drawn by hand for it and nothing is trained.
+- **Map answer:** the nearest road within 25 m that runs along the direction of travel. Without GPS or a matching road the
+  rule stays on. All values are in `configs/gates.yaml` (`p9_map`).
+- **Main model:** C, because the rule was developed on its outputs. A is reported beside it. Thresholds are those of
+  `p8_test`.
+
+## What was seen before this was written
+
+- On the 50 validation frames: IoU 0.582 [0.500, 0.654] with C and 0.565 [0.484, 0.640] with A, against 0.436 and 0.419
+  for the same rule in every frame. With the layout known from the hand labels C reaches 0.598.
+- The method was found on these frames after a trained output had failed (IoU 0.334), and "rule on when unknown" was
+  chosen after seeing both options (0.582 on, 0.533 off). The validation figures are therefore probably too good.
+- Hand labels of the opposite lane agree with themselves at 0.684.
+
+## Limits, on the 197 test frames with model C
+
+1. Opposite-lane IoU is at least 0.50.
+2. The gain over the rule in every frame is above zero: 95% interval, 10,000 paired draws over frames.
+
+Both must hold for a PASS. Expectation: IoU 0.48 to 0.62, so the first limit can be missed.
+
+## Rules
+
+- `python eval/p9_map_eval.py --split test` is run once and writes `results/p9_map_test.json`.
+- Also reported: precision, recall, day / night / dusk, model A, frames where the map gives no answer, the number of
+  frames with an opposite lane, frames with a falsely marked lane, and the interval over whole recording days.
+- An error before a result is written is fixed, logged in `docs/DECISIONS.md`, and the same run is repeated.
+- The result is reported whether it passes or not. The failed trained output stays reported beside it.

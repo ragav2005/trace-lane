@@ -6,7 +6,7 @@
   dash             one dashboard image per clip: trajectory, scale vs GPS, camera height over time (VM; matplotlib)
   summary          P3 gates from the geometry reports -> results/p3.json, results/p3_clips.csv (laptop)
 
-Gate 1 as run: the plan's "60% of candidate video passes" was replaced in P1 by Plan C (owner): usable hours
+Gate 1 as run: the plan's "60% of candidate video passes" was replaced in P1 by Plan C: usable hours
 >= p1_kill_switches.geometry.plan_c.min_usable_hours, now counted on every candidate instead of estimated
 from a sample. The share of candidate time that is usable is reported next to the plan's 60%.
 """
@@ -250,7 +250,7 @@ def cmd_summary(a) -> None:
             "recordings_with_2plus_accepted_clips": len(rec),
             "std_le_0_10": sum(s <= 0.10 for s in stds), "std_median_m": round(float(np.median(stds)), 3) if stds else None,
             "result": ("PASS" if stds and all(s <= 0.10 for s in stds) else "FAIL") if stds else "NA",
-            "labels_use_session_median": {   # owner's decision after this gate failed
+            "labels_use_session_median": {   # used because this gate failed
                 "median_se_max_m": max((v["median_se_m"] for v in rec.values()), default=None),
                 "median_se_median_m": round(float(np.median([v["median_se_m"] for v in rec.values()])), 3) if rec else None,
                 "single_clip_sessions": sum(len(s) == 1 for s in sessions([r["clip"] for r in M if r["accepted"]], gap))},

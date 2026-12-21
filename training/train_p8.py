@@ -1,12 +1,13 @@
-"""P8: PIDNet-S with two independent outputs (channel 0 ego lane, channel 1 road) on our own labels.
+"""P8 / P9: PIDNet-S with independent outputs (ego lane, road, and the opposite lane with --layout) on our own labels.
 
 Same architecture, optimiser, schedule, number of steps, augmentation and ImageNet weights as the IDD-supervised
 baseline (train_idd.py). Loss: the official PIDNet loss for each channel (a channel's logit z is scored as the two-
 class pair [0, z], so a sigmoid replaces the softmax), one boundary loss on the real ego / road edges, and a
-hierarchy loss that keeps ego inside road. No human road or lane label is used for training. The 50 validation frames
+hierarchy loss that keeps ego and opposite lane inside road. No hand-drawn road or lane label is used for training. The 50 validation frames
 are scored every epoch for the log and the collapse alarm only; the last epoch is the model.
 
   python training/train_p8.py --road runs/labels_p6/road --out runs/p8/a
+  python training/train_p8.py --road runs/labels_p8c/road --layout results/clip_layout.csv --out runs/p9/opposite
 """
 from __future__ import annotations
 
@@ -32,8 +33,9 @@ from train_p1 import IGNORE, OhemCE, set_seed, weighted_bce
 sys.path.insert(0, os.path.join(track.ROOT, "eval"))
 from p8_eval import quick_scores  # noqa: E402
 
+OUTPUTS = ("ego", "road", "opposite")
 RESUME_KEYS = ("epochs", "steps_per_epoch", "batch", "lr", "seed", "input_size", "hierarchy_weight", "group_share",
-               "manifest_sha256", "road_labels")
+               "manifest_sha256", "road_labels", "layout_sha256")
 
 
 def pair(z: torch.Tensor) -> torch.Tensor:
@@ -46,7 +48,7 @@ def p8_loss(outs: list[torch.Tensor], lab: torch.Tensor, bd: torch.Tensor, w_hie
     p, main, d = [F.interpolate(o, size=lab.shape[2:], mode="bilinear", align_corners=False) for o in outs]
     near_edge = torch.sigmoid(d[:, 0]) > 0.8
     part = {}
-    for c, name in enumerate(("ego", "road")):
+    for c, name in enumerate(OUTPUTS[:main.shape[1]]):
         t = lab[:, c].contiguous()  # the official OHEM loss uses view()
         if not (t != IGNORE).any():
             part[name] = main.sum() * 0.0
@@ -56,7 +58,7 @@ def p8_loss(outs: list[torch.Tensor], lab: torch.Tensor, bd: torch.Tensor, w_hie
                       + ohem(s, torch.where(near_edge, t, torch.full_like(t, IGNORE))))
     part["boundary"] = 20.0 * weighted_bce(d, bd)
     prob = torch.sigmoid(main)
-    part["hierarchy"] = w_hier * F.relu(prob[:, 0] - prob[:, 1]).mean()
+    part["hierarchy"] = w_hier * sum(F.relu(prob[:, c] - prob[:, 1]).mean() for c in range(main.shape[1]) if c != 1)
     return sum(part.values()), {k: float(v.detach()) for k, v in part.items()}
 
 
@@ -73,6 +75,7 @@ def main() -> None:
     ap.add_argument("--manifest", default=at("runs", "labels_p4", "manifest.csv"))
     ap.add_argument("--conditions", default=at("results", "clip_conditions.csv"))
     ap.add_argument("--ego-exclude", default=at("results", "p6_ego_exclude.csv"))
+    ap.add_argument("--layout", default=None, help="road layout tags: adds the opposite-lane output (P9)")
     ap.add_argument("--val", default=at("data", "p5_val"))
     ap.add_argument("--pretrained", default=at("weights", "PIDNet_S_ImageNet.pth.tar"))
     ap.add_argument("--epochs", type=int, default=c["epochs"])
@@ -84,19 +87,18 @@ def main() -> None:
     seed = c["seed"]
     set_seed(seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    rows = frame_list(a.manifest, a.conditions, a.ego_exclude)
+    rows = frame_list(a.manifest, a.conditions, a.ego_exclude, a.layout, g["p9_layout"])
     data = EgoRoad(a.images, a.ego, a.road, rows, size, seed)
-    model = build_model(augment=True)
+    model = build_model(augment=True, outputs=3 if a.layout else 2)
     n_loaded = load_imagenet(model, a.pretrained)
     model.to(device).train()
     opt = torch.optim.SGD(model.parameters(), lr=c["lr"], momentum=0.9, weight_decay=5e-4)
     ohem, ce = OhemCE(), nn.CrossEntropyLoss(ignore_index=IGNORE)
-    with open(a.manifest, "rb") as fh:
-        sha = hashlib.sha256(fh.read()).hexdigest()
+    sha, sha_layout = (None if p is None else hashlib.sha256(open(p, "rb").read()).hexdigest() for p in (a.manifest, a.layout))
     info = {"epochs": a.epochs, "steps_per_epoch": a.steps, "batch": a.batch, "lr": c["lr"], "seed": seed,
             "input_size": f"{size[0]}x{size[1]}", "hierarchy_weight": c["hierarchy_weight"],
             "group_share": json.dumps(c["group_share"], sort_keys=True), "manifest_sha256": sha,
-            "road_labels": os.path.relpath(a.road, track.ROOT), "frames": len(rows),
+            "road_labels": os.path.relpath(a.road, track.ROOT), "layout_sha256": sha_layout, "frames": len(rows),
             "ego_excluded": sum(not r["ego_ok"] for r in rows), "imagenet_tensors": n_loaded,
             "torch": torch.__version__, "device": torch.cuda.get_device_name(0) if device == "cuda" else "cpu"}
     os.makedirs(a.out, exist_ok=True)
@@ -115,7 +117,7 @@ def main() -> None:
     else:
         with open(run_json, "w", encoding="utf-8") as fh:
             json.dump(info, fh, indent=1)
-    ml = track.start("p8_ego_road", a.out, info, a.tracking_uri)
+    ml = track.start("p9_opposite" if a.layout else "p8_ego_road", a.out, info, a.tracking_uri)
     print(f"{len(rows)} frames, {a.steps} steps per epoch; device {info['device']}", flush=True)
     total = a.epochs * a.steps
     for ep in range(start, a.epochs):

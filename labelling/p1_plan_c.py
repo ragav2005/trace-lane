@@ -1,4 +1,4 @@
-"""P1 Test 1, Plan C for METEOR (owner-approved): labels only from usable 3 s segments, only on clips
+"""P1 Test 1, Plan C for METEOR: labels only from usable 3 s segments, only on clips
 with 1 Hz GPS (30-frame cadence), and only on clips whose usable segments pass the accuracy checks.
 The pass condition is a usable-hours target extrapolated from a fresh random sample of eligible clips.
 

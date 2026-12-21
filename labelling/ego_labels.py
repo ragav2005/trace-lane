@@ -483,7 +483,7 @@ def recording_of(clip: str) -> str:
 
 
 def recordings(clips: list[str], meteor_gap_min: float | None) -> dict[str, str]:
-    """clip -> recording. Bengaluru: the drive of a chunk. METEOR (owner's decision after P3): a session,
+    """clip -> recording. Bengaluru: the drive of a chunk. METEOR: a session,
     i.e. clips whose starts are at most ``meteor_gap_min`` apart share one rigid mount and one height, named
     after its first clip. ``meteor_gap_min=None`` keeps every METEOR clip its own recording."""
     out = {c: recording_of(c) for c in clips if not c.startswith("REC_")}

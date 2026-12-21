@@ -11,6 +11,7 @@ numpy==2.5.5
 onnx==1.23.2
 onnxruntime==1.32.0
 opencv-python==5.1.0.95
+osmium==4.4.0
 packaging==26.4
 pluggy==1.7.0
 protobuf==7.37.0

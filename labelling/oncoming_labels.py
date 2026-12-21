@@ -111,6 +111,8 @@ def lateral_offset(obj_cam: np.ndarray, feet: np.ndarray, lats: np.ndarray) -> f
 # Tracks of one clip
 # --------------------------------------------------------------------------- #
 class ClipTracks:
+    oncoming_sides_only = False  # True: the side of the ego path is computed for oncoming tracks only
+
     def __init__(self, g: ClipGeometry, lg: dict, qg: dict):
         self.g, self.lg, self.qg = g, lg, qg
         self.up_cam = g.n_up / np.linalg.norm(g.n_up)
@@ -164,6 +166,9 @@ class ClipTracks:
                                      qg["min_track_duration_sec"], qg["min_track_distance_m"]))
             # side of the ego path at every detection (frame-i camera coordinates)
             sides = []
+            if tr["cls"] != "oncoming" and self.oncoming_sides_only:
+                tr.update(offsets_m=[], right_frac=None, right_of_ego=False)
+                continue
             for i, gp in zip(tr["i"], tr["cam"]):
                 sc = self.scale_at(g.ts[i])
                 if sc is None:

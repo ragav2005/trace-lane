@@ -8,7 +8,7 @@
 #   bash scripts/p1_test3.sh weights    # PIDNet-S ImageNet weights (official file, checksum-verified)
 #   bash scripts/p1_test3.sh train      # PIDNet-S on the Bengaluru labels (resumes after an interruption)
 #   bash scripts/p1_test3.sh frames     # the ordered METEOR test-frame candidates for hand labelling
-# Attempt 2 (owner: add METEOR self-labels from drives that share no session with the test frames):
+# Attempt 2 (adds METEOR self-labels from drives that share no session with the test frames):
 #   bash scripts/p1_test3.sh meteorclips  # seeded draw of $N_MET clips from the test-free sessions
 #   bash scripts/p1_test3.sh meteorgeo    # extract + geometry (Plan C lens, f 1000, auto pitch) on them
 #        (two workers: "meteorgeo 0 2" and "meteorgeo 1 2" in two tmux windows; clips already done are skipped)
@@ -22,7 +22,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 PY=.venv-geo/bin/python
 BR="${BR:-data/raw/bengaluru/dataset/android}"
-DRIVES="${DRIVES:-1652937970859 1653972957447 1654493684259}"   # owner: first drive + 2 long drives
+DRIVES="${DRIVES:-1652937970859 1653972957447 1654493684259}"   # first drive + 2 long drives
 CH="data/virtual/bengaluru_chunks"
 GEO="runs/p1_geometry_bengaluru"
 SET="data/labels/p1_bengaluru"

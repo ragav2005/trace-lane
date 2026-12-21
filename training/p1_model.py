@@ -17,9 +17,9 @@ STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 NUM_CLASSES = 2  # 0 not ego, 1 ego (255 ignore in labels)
 
 
-def build_model(augment: bool = True) -> PIDNet:
+def build_model(augment: bool = True, outputs: int = NUM_CLASSES) -> PIDNet:
     """PIDNet-S exactly as in the official repo (m=2, n=3, planes 32, ppm 96, head 128)."""
-    return PIDNet(m=2, n=3, num_classes=NUM_CLASSES, planes=32, ppm_planes=96, head_planes=128, augment=augment)
+    return PIDNet(m=2, n=3, num_classes=outputs, planes=32, ppm_planes=96, head_planes=128, augment=augment)
 
 
 def load_imagenet(model: PIDNet, path: str, min_loaded: int = 300) -> int:

@@ -64,7 +64,8 @@ def _box(X_left, X_right, height_m):
     return px[:, 0].min(), px[:, 1].min(), px[:, 0].max(), px[:, 1].max()
 
 
-def test_end_to_end_oncoming_is_labelled_and_right_of_ego(tmp_path):
+def synthetic_clip(tmp_path):
+    """A 3 s clip with an oncoming car on the right, a leading car and a parked truck."""
     # urban speeds: both cars at 8 m/s. Within the 40 m casting range a 25 m/s closing gives < 1.5 s of
     # track, below the minimum duration: fast highway encounters are missed (recall, not precision).
     fps, n, v_ego = 15.0, 45, 8.0
@@ -97,7 +98,11 @@ def test_end_to_end_oncoming_is_labelled_and_right_of_ego(tmp_path):
                         rows=np.array([0, 496]), horizon_row=np.float64(K[1, 2]), camera_json=np.array(str(cam)),
                         report_json=np.array(""), video=np.array(""), meta=np.array(str(tmp_path / "c.zip")),
                         dataset=np.array("meteor"))
-    g = ClipGeometry(str(tmp_path / "meteor_X_geometry.npz"))
+    return ClipGeometry(str(tmp_path / "meteor_X_geometry.npz"))
+
+
+def test_end_to_end_oncoming_is_labelled_and_right_of_ego(tmp_path):
+    g = synthetic_clip(tmp_path)
     ct = O.ClipTracks(g, load_label_gates(), O.load_quality_gates())
     tr = ct.tracks
     assert tr[1]["cls"] == "oncoming" and tr[1]["speed_mps"] == pytest.approx(8.0, rel=0.05)

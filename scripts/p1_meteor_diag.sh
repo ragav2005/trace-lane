@@ -128,7 +128,7 @@ case "${1:-}" in
     done
     $PY labelling/p1_summarize.py $(ls "$OUT"/*_report.json) ;;
   planc)
-    # Plan C (owner-approved): fresh seeded sample of 1 Hz-GPS clips, none used for tuning; lens f=1000 + auto
+    # Plan C: fresh seeded sample of 1 Hz-GPS clips, none used for tuning; lens f=1000 + auto
     # pitch; score usable hours with a clip-bootstrap lower bound against configs/gates.yaml plan_c.
     OUT="${RERUN_OUT:-runs/p1_geometry_planc}"; LF="$LENS_DIR/lens_f1000.json"; mkdir -p "$OUT" runs/plan_c
     [ -f "$LF" ] || { echo "missing $LF: run lensfixed first"; exit 1; }

@@ -137,16 +137,18 @@ def data(tmp_path_factory):
             cv2.imwrite(str(d / "images" / f"{n}.jpg"), img)
             cv2.imwrite(str(d / "ego" / f"{n}.png"), ego)
             cv2.imwrite(str(d / "road" / f"{n}.png"), road)
-            man.append({"name": n, "dataset": ds, "clip": clip})
-    for path, rs in (("manifest.csv", man), ("cond.csv", cond), ("bad.csv", [{"name": man[1]["name"], "reason": "x"}])):
+            man.append({"name": n, "dataset": ds, "clip": clip, "hor_row_left": 272, "hor_row_right": 272})
+    layout = [{"dataset": ds, "clip": clip, "layout": "divided" if c == "night" else "two_way"} for ds, clip, c in groups]
+    for path, rs in (("layout.csv", layout), ("manifest.csv", man), ("cond.csv", cond), ("bad.csv", [{"name": man[1]["name"], "reason": "x"}])):
         with open(d / path, "w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=list(rs[0]))
             w.writeheader()
             w.writerows(rs)
-    from hand_label_p5 import EGO, ROAD
+    from hand_label_p5 import EGO, OPP, ROAD
     hand = np.zeros((544, 960), np.uint8)
     hand[272:] |= ROAD
     hand[300:, 400:560] |= EGO
+    hand[300:, 600:] |= OPP
     log = {}
     for i, c in enumerate(("day", "night")):
         cv2.imwrite(str(d / "val" / f"v{i}.jpg"), img)
@@ -200,6 +202,13 @@ def test_train_restart_and_score(data, tmp_path):
     c = run(("eval", "p8_eval.py"), "compare", "--first", "a", "--second", "a", "--results", str(tmp_path / "p8.json"),
             "--per-frame", str(tmp_path / "pf"))
     assert c.returncode == 0 and not json.loads((tmp_path / "p8.json").read_text())["compare_a_a"]["keep_second"]
+    o = train("--layout", str(data / "layout.csv"), "--out", str(tmp_path / "o"), "--epochs", "1")
+    assert o.returncode == 0 and "val_opposite_iou" in o.stdout and "loss_opposite" in o.stdout, o.stderr[-2000:]
+    q = run(("eval", "p9_eval.py"), "--weights", str(tmp_path / "o" / "final.pt"), "--reference", w, "--val", str(data / "val"),
+            "--results", str(tmp_path / "p9.json"))
+    assert q.returncode == 0, q.stderr[-2000:]
+    m = json.loads((tmp_path / "p9.json").read_text())["model"]
+    assert m["frames_with_opposite_lane"] == 2 and set(m["against_version_c"]) == {"ego", "road"} and m["result"] in ("PASS", "FAIL")
 
 
 class ColourDino:
@@ -231,9 +240,9 @@ def test_version_c_labels_learn_the_shoulder(data, tmp_path, monkeypatch):
             cv2.imwrite(str(tmp_path / k / (n + (".jpg" if k == "images" else e))), x)
     man = list(csv.DictReader(open(data / "manifest.csv")))
     with open(tmp_path / "manifest.csv", "w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=[*man[0], "hor_row_left", "hor_row_right"])
+        w = csv.DictWriter(fh, fieldnames=list(man[0]))
         w.writeheader()
-        w.writerows({**r, "hor_row_left": 272, "hor_row_right": 272} for r in man)
+        w.writerows(man)
     monkeypatch.setattr(R.L, "Dino", ColourDino)
 
     def run(cmd):

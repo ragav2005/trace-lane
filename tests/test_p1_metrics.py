@@ -371,7 +371,7 @@ def test_gate_evaluator():
     g2 = evaluate_geometry_gates(r2, GEO)
     assert g2["overall"] == "FAIL" and "usable_flank_err_p90_pct" in g2["required_not_passed"]
 
-    # owner's decision: whole-clip tracking is a warning; labels use only usable segments
+    # whole-clip tracking is a warning; labels use only usable segments
     g_seg = evaluate_geometry_gates(dict(r, seg3s_err_flank_p90_pct=40.0, dpvo_tracked_fraction=0.6,
                                          heading_err_max_deg=40.0, usable_fraction=0.4), GEO)
     assert g_seg["overall"] == "PASS"

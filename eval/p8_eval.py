@@ -1,10 +1,10 @@
-"""P8 scorer for our ego + road model: the P7 road rows plus ego lane, collapse checks and calibration.
+"""P8 / P9 scorer for our models with an ego, a road and (P9) an opposite-lane output: the P7 road rows plus ego lane, collapse checks and calibration.
 
   python eval/p8_eval.py score --name a --weights runs/p8/a/final.pt      # -> results/p8.json
   python eval/p8_eval.py compare --first a --second c                     # is C kept? rule in configs/gates.yaml
 
 Road: exactly road_eval.py (frames, pixels, threshold rules, intervals), so the rows compare with results/p7.json.
-Ego: IoU on the 50 validation frames over the same scored pixels. Thresholds: 0.5, and the best pooled IoU on the
+Ego and opposite lane: IoU on the 50 validation frames over the same scored pixels. Thresholds: 0.5, and the best pooled IoU on the
 validation frames for each channel. Temperature: fitted on the road channel of the validation frames.
 """
 from __future__ import annotations
@@ -26,9 +26,19 @@ import road_eval as E  # noqa: E402
 from p1_model import build_model, to_tensor  # noqa: E402
 
 
+CHANNELS = ("ego", "road", "opposite")
+
+
+def load(path: str, device: str = "cpu"):
+    sd = torch.load(path, map_location="cpu", weights_only=True)["model"]
+    model = build_model(augment=True, outputs=sd["final_layer.conv2.weight"].shape[0])
+    model.load_state_dict(sd)
+    return model.to(device).eval()
+
+
 @torch.no_grad()
 def probs(model, bgr: np.ndarray, hw: tuple[int, int], device: str) -> np.ndarray:
-    """(2, H, W): ego and road probability at the image's resolution."""
+    """(C, H, W): probability of each output at the image's resolution."""
     x = to_tensor(cv2.resize(bgr, (hw[1], hw[0]), interpolation=cv2.INTER_LINEAR))[None].to(device)
     z = F.interpolate(model(x)[1], size=bgr.shape[:2], mode="bilinear", align_corners=False)
     return torch.sigmoid(z)[0].cpu().numpy()
@@ -45,19 +55,25 @@ def val_frames(frames_dir: str):
         yield name, cond, img, ego, road, scored, sky
 
 
+def hand_opposite(frames_dir: str, name: str) -> np.ndarray:
+    from hand_label_p5 import decode
+    return decode(cv2.imread(os.path.join(frames_dir, "hand", name + ".png"), cv2.IMREAD_UNCHANGED))["opposite"]
+
+
 def quick_scores(model, frames_dir: str, hw: tuple[int, int], device: str) -> dict:
-    """Per-epoch log: IoU of both channels at 0.5, log loss, ego area ratio, worst share of sky predicted positive."""
-    n = {k: np.zeros(3) for k in ("ego", "road")}
+    """Per-epoch log: IoU of each output at 0.5, log loss, ego area ratio, worst share of sky predicted positive."""
+    n: dict[str, np.ndarray] = {}
     nll = px = 0.0
-    sky_pos, sky_px = np.zeros(2), 0
-    for _, _, img, ego, road, scored, sky in val_frames(frames_dir):
+    sky_pos, sky_px = 0, 0
+    for name, _, img, ego, road, scored, sky in val_frames(frames_dir):
         p = probs(model, img, hw, device)
-        for q, gt, k in ((p[0], ego, "ego"), (p[1], road, "road")):
+        truth = [ego, road] + ([hand_opposite(frames_dir, name)] if len(p) > 2 else [])
+        for q, gt, k in zip(p, truth, CHANNELS):
             pred = q >= 0.5
-            n[k] += [(pred & gt & scored).sum(), (pred & scored).sum(), (gt & scored).sum()]
+            n[k] = n.get(k, 0) + np.array([(pred & gt & scored).sum(), (pred & scored).sum(), (gt & scored).sum()])
             nll -= np.log(np.clip(np.where(gt, q, 1 - q), 1e-6, 1))[scored].sum()
             px += scored.sum()
-        sky_pos += (p >= 0.5)[:, sky].sum(1)
+        sky_pos = sky_pos + (p >= 0.5)[:, sky].sum(1)
         sky_px += sky.sum()
     iou = {f"{k}_iou": v[0] / max(v[1] + v[2] - v[0], 1) for k, v in n.items()}
     return {**iou, "log_loss": nll / px, "ego_area_ratio": n["ego"][1] / max(n["ego"][2], 1),
@@ -85,14 +101,15 @@ def temperature(h: np.ndarray) -> dict:
 
 
 def collect(model, val_dir: str, idd_dir: str, hw, device) -> tuple[dict, dict, list, np.ndarray, int]:
-    val, cond = {"ego": [], "road": []}, []
-    sky_pos, sky_px = np.zeros(2), 0
-    for _, cnd, img, ego, road, scored, sky in val_frames(val_dir):
+    val, cond = {}, []
+    sky_pos, sky_px = 0, 0
+    for name, cnd, img, ego, road, scored, sky in val_frames(val_dir):
         p = probs(model, img, hw, device)
-        val["ego"].append(E.hist(p[0], ego, scored))
-        val["road"].append(E.hist(p[1], road, scored))
+        truth = [ego, road] + ([hand_opposite(val_dir, name)] if len(p) > 2 else [])
+        for q, gt, k in zip(p, truth, CHANNELS):
+            val.setdefault(k, []).append(E.hist(q, gt, scored))
         cond.append(cnd)
-        sky_pos += (p >= 0.5)[:, sky].sum(1)
+        sky_pos = sky_pos + (p >= 0.5)[:, sky].sum(1)
         sky_px += int(sky.sum())
     idd: dict[str, list] = {}
     if os.path.exists(os.path.join(idd_dir, "manifest.csv")):
@@ -110,9 +127,7 @@ def cmd_score(a, g: dict) -> None:
     from p4_labels import update_results
     c = g["p7_baselines"]
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = build_model(augment=True)
-    model.load_state_dict(torch.load(a.weights, map_location="cpu", weights_only=True)["model"])
-    model.to(device).eval()
+    model = load(a.weights, device)
     val, idd, cond, sky, n = collect(model, a.val, a.idd, tuple(c["input_hw"]), device)
     if n == 0:
         raise SystemExit("no validation frames")
@@ -120,7 +135,7 @@ def cmd_score(a, g: dict) -> None:
     fixed = round(c["threshold"] * E.BINS)
     with open(a.weights, "rb") as fh:
         res = {"weights_sha256": hashlib.sha256(fh.read()).hexdigest(), "input_hw": c["input_hw"]}
-    for key, ks in (("threshold_fixed", {"ego": fixed, "road": fixed}), ("threshold_from_p5_val", best)):
+    for key, ks in (("threshold_fixed", dict.fromkeys(val, fixed)), ("threshold_from_p5_val", best)):
         out = {"threshold": {k: v / E.BINS for k, v in ks.items()}}
         for ch, h in val.items():
             groups = {"all": np.ones(n, bool), **{x: np.array(cond) == x for x in sorted(set(cond))}}
@@ -134,29 +149,30 @@ def cmd_score(a, g: dict) -> None:
         res[key] = out
     ec = E.counts(val["ego"].sum(0), fixed)
     ratio, al = float((ec[0] + ec[1]) / max(ec[0] + ec[2], 1)), g["training_alarms"]
-    res["collapse"] = {"ego_area_ratio": round(ratio, 3), "sky_positive": {"ego": round(float(sky[0]), 5), "road": round(float(sky[1]), 5)},
+    res["collapse"] = {"ego_area_ratio": round(ratio, 3), "sky_positive": {k: round(float(x), 5) for k, x in zip(val, sky)},
                        "result": "PASS" if ratio <= al["max_pred_to_label_area_ratio"]
                        and sky.max() < al["max_sky_positive_fraction"] else "FAIL"}
     res["calibration_road"] = temperature(val["road"].sum(0))
     os.makedirs(a.per_frame, exist_ok=True)
-    np.savez_compressed(os.path.join(a.per_frame, a.name + ".npz"), ego=val["ego"], road=val["road"], condition=np.array(cond))
+    np.savez_compressed(os.path.join(a.per_frame, a.name + ".npz"), **val, condition=np.array(cond))
     update_results(a.results, {a.name: res})
     print(json.dumps({a.name: res}, indent=1))
 
 
+def paired_gain(ca: np.ndarray, cb: np.ndarray, n_boot: int) -> dict:
+    """IoU of two models from per-frame (tp, fp, fn); frames are resampled in pairs."""
+    ca, cb = ca.astype(float), cb.astype(float)
+    ia, ib = (c.sum(0)[0] / c.sum() for c in (ca, cb))
+    d = np.random.default_rng(0).integers(0, len(ca), (n_boot, len(ca)))
+    sa, sb = ca[d].sum(1), cb[d].sum(1)
+    gain = 100 * (sb[:, 0] / sb.sum(1) - sa[:, 0] / sa.sum(1))
+    return {"first": round(ia, 4), "second": round(ib, 4), "gain_points": round(100 * (ib - ia), 2),
+            "gain_ci95": [round(x, 2) for x in np.percentile(gain, [2.5, 97.5])], "prob_better": round(float((gain > 0).mean()), 3)}
+
+
 def keep_second(a: dict, b: dict, rule: dict, n_boot: int) -> dict:
-    """Both models at their own validation threshold (same rule for each). Frames are resampled in pairs."""
-    def pooled(h, k):
-        c = E.counts(h, k).astype(float)
-        return c, c.sum(0)[0] / c.sum()
-    res = {}
-    for ch in ("road", "ego"):
-        (ca, ia), (cb, ib) = (pooled(x[ch], E.best_threshold(x[ch])) for x in (a, b))
-        d = np.random.default_rng(0).integers(0, len(ca), (n_boot, len(ca)))
-        sa, sb = ca[d].sum(1), cb[d].sum(1)
-        gain = 100 * (sb[:, 0] / sb.sum(1) - sa[:, 0] / sa.sum(1))
-        res[ch] = {"first": round(ia, 4), "second": round(ib, 4), "gain_points": round(100 * (ib - ia), 2),
-                   "gain_ci95": [round(x, 2) for x in np.percentile(gain, [2.5, 97.5])], "prob_better": round(float((gain > 0).mean()), 3)}
+    """Both models at their own validation threshold (same rule for each)."""
+    res = {ch: paired_gain(*(E.counts(x[ch], E.best_threshold(x[ch])) for x in (a, b)), n_boot) for ch in ("road", "ego")}
     r, e = res["road"], res["ego"]
     res["keep_second"] = bool(r["gain_points"] >= rule["min_gain_points"] and r["prob_better"] >= rule["min_prob_better"]
                               and e["gain_points"] >= -rule["max_ego_loss_points"])

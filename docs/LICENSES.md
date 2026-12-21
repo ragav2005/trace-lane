@@ -14,3 +14,4 @@
 | **GeoCalib** | CVG ETH | Apache 2.0 | Offline camera calibration |
 | **UniDepthV2** | Piccinelli et al. | CC BY-NC 4.0 | Offline metric depth estimation (non-commercial research only) |
 | **MASt3R-SLAM** | Murai et al. | CC BY-NC-SA 4.0 (inherits MASt3R; verify before release) | P1 diagnostic only (`p1_meteor_diag.sh mast3r30`); planned fallback pose estimator |
+| **OpenStreetMap road data** | OpenStreetMap contributors (Overpass API) | ODbL 1.0 | Road direction for the opposite lane; credit "© OpenStreetMap contributors" wherever results or the demo are shown; the map tiles are not redistributed |
