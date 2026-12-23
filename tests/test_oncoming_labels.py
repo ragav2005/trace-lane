@@ -1,18 +1,15 @@
-"""Oncoming tracks: ground casting, classification, side of the ego path, end to end on a synthetic clip."""
+"""tests for the oncoming vehicle tracks."""
 import json
 import math
-import os
-import sys
 import zipfile
 
 import numpy as np
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "labelling"))
-import oncoming_labels as O  # noqa: E402
-from camera_norm import build_virtual_K  # noqa: E402
-from ego_labels import ClipGeometry, load_label_gates  # noqa: E402
-from lens_model import build_lens_remap, rays_to_pixels  # noqa: E402
+from labelling.autolabel import oncoming_tracks as O
+from labelling.geometry.camera import build_virtual_K
+from labelling.autolabel.ego_lane import ClipGeometry, load_label_gates
+from labelling.geometry.lens_model import build_lens_remap, rays_to_pixels
 
 K = build_virtual_K(960, 544, 60.0)
 LENS = dict(f=1000.0, k1=-0.039, k2=0.0, cx=959.5, cy=539.5)
@@ -22,14 +19,13 @@ H_CAM = 1.5
 
 def test_ground_points_invert_projection_with_pitch():
     p = 8.0
-    up = np.array([0.0, -math.cos(math.radians(p)), math.sin(math.radians(p))])  # camera tilted up by p...
-    # ...is a virtual camera aimed down by p: its up vector is the level one, so cast with UP and pitch p
-    X = np.array([[2.0, H_CAM, 12.0], [-1.0, H_CAM, 30.0]])  # ground points, level virtual camera
-    from lens_model import virtual_pitch_R
+    up = np.array([0.0, -math.cos(math.radians(p)), math.sin(math.radians(p))])
+    X = np.array([[2.0, H_CAM, 12.0], [-1.0, H_CAM, 30.0]])
+    from labelling.geometry.lens_model import virtual_pitch_R
     src = rays_to_pixels(X @ virtual_pitch_R(p).T, LENS["f"], LENS["k1"], 0.0, (LENS["cx"], LENS["cy"]))
     g = O.ground_points(src, LENS, p, UP, H_CAM)
     assert np.abs(g - X).max() < 1e-6
-    assert up[1] < 0  # sanity of the comment above
+    assert up[1] < 0
     sky = O.ground_points(np.array([[959.5, 100.0]]), LENS, 0.0, UP, H_CAM)
     assert np.isnan(sky).all()
 
@@ -58,24 +54,20 @@ def test_lateral_offset_sign_follows_ego_path():
 
 
 def _box(X_left, X_right, height_m):
-    """Source-pixel box of a vehicle whose bottom edge runs between two ground points."""
     pts = np.array([X_left, X_right, X_left - [0, height_m, 0], X_right - [0, height_m, 0]])
     px = rays_to_pixels(pts, LENS["f"], LENS["k1"], 0.0, (LENS["cx"], LENS["cy"]))
     return px[:, 0].min(), px[:, 1].min(), px[:, 0].max(), px[:, 1].max()
 
 
 def synthetic_clip(tmp_path):
-    """A 3 s clip with an oncoming car on the right, a leading car and a parked truck."""
-    # urban speeds: both cars at 8 m/s. Within the 40 m casting range a 25 m/s closing gives < 1.5 s of
-    # track, below the minimum duration: fast highway encounters are missed (recall, not precision).
     fps, n, v_ego = 15.0, 45, 8.0
     ts = np.arange(n) / fps
     poses = np.tile(np.eye(4), (n, 1, 1))
-    poses[:, 2, 3] = ts * v_ego / 2.0  # VO units = metres / 2
-    actors = {  # track id: (class, start x, start z, vz) in metres, world = level first camera
-        1: ("Car", 3.5, 40.0, -8.0),      # oncoming, right side
-        2: ("Car", 0.0, 20.0, 8.0),       # leading car, same direction
-        3: ("Truck", -4.5, 50.0, 0.0),    # parked on the left
+    poses[:, 2, 3] = ts * v_ego / 2.0
+    actors = {
+        1: ("Car", 3.5, 40.0, -8.0),
+        2: ("Car", 0.0, 20.0, 8.0),
+        3: ("Truck", -4.5, 50.0, 0.0),
     }
     with zipfile.ZipFile(tmp_path / "c.zip", "w") as z:
         for k in range(n):
@@ -113,7 +105,7 @@ def test_end_to_end_oncoming_is_labelled_and_right_of_ego(tmp_path):
     assert ct.labelled() == [1]
     fp = ct.footprint_mask(10, [1])
     cols = np.where(fp.any(axis=0))[0]
-    assert fp.any() and cols.min() > K[0, 2]  # opposite-lane footprint lies right of the image centre
+    assert fp.any() and cols.min() > K[0, 2]
 
 
 def test_side_share_weights_card_precision_by_population():
@@ -121,7 +113,6 @@ def test_side_share_weights_card_precision_by_population():
             + [{"side": "left", "is_oncoming": "1"}] * 2 + [{"side": "left", "is_oncoming": "0"}] * 8)
     r = O.side_and_precision(rows, n_right=60, n_left=10)
     assert r["precision"] == pytest.approx(0.9)
-    # truly oncoming: right 0.9*60 = 54, left 0.2*10 = 2 -> 54/56
     assert r["true_oncoming_right_share"] == pytest.approx(54 / 56)
     assert O.side_and_precision([{"side": "right", "is_oncoming": "1"}], 5, 0)["true_oncoming_right_share"] == 1.0
 

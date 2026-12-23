@@ -1,22 +1,24 @@
-.venv-*/
+.venv*/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 data/*
-# P1 hand labels (owner's work) + draw order + per-frame geometry are versioned; frame images are not
+
 !data/p1_test3/
 !data/p1_eval/
 !data/p1_eval_night/
 data/p1_*/*.jpg
-# P5: validation labels versioned like P1; the test set is not (lockbox, hashes in results/p5_lockbox.json)
+
 !data/p5_val/
 data/p5_val/*.jpg
 runs/
 mlruns/
 *.onnx
+!models/*.onnx
 *.pth
 *.pt
 notes/
 external/
 REVISION
 weights/
+.ruff_cache/

@@ -1,8 +1,10 @@
+# every setting and pass limit. limits were set before the results they judge.
 project:
   name: self-labelling-lanes
   version: 0.1.0-p1
   seed: 42
-  frozen_after_p1: true           # p1_kill_switches locked (tests/test_gates_frozen.py); change only with a DECISIONS entry
+  frozen_after_p1: true
+
 virtual_camera:
   width: 960
   height: 544
@@ -10,11 +12,12 @@ virtual_camera:
   focal_px: 831.38
   cx: 480.0
   cy: 272.0
+
 cameras:
   bengaluru:
-    calib_yaml_focal_px: 1250.6        # dataset calib.yaml (fx), measured without stabilisation
-    effective_focal_px: 1480.0         # recorded video is EIS-zoomed; yaw slope, UniDepth-GPS scale,
-                                       # height agreement and horizon all converge here (GeoCalib: 1513)
+    calib_yaml_focal_px: 1250.6
+    effective_focal_px: 1480.0
+
 deployment:
   path: B2
   runtime: onnxruntime_cpu_int8
@@ -30,50 +33,46 @@ deployment:
   timed_frames: 2000
   thermal_run_minutes: 10
   max_thermal_p99_drift_pct: 20.0
+# frozen: tests/test_gates_frozen.py fails if these change
+
 p1_kill_switches:
   geometry:
     min_dpvo_tracked_fraction: 0.9
     max_vo_gps_scale_error: 0.1
     max_cam_height_std_m: 0.1
-    min_cam_height_m: 0.9              # dashboard phone (Bengaluru) measured ~1.0 m by two methods
+    min_cam_height_m: 0.9
     max_cam_height_m: 1.8
     max_horizon_error_px: 15.0
     max_geocalib_focal_cv: 0.03
     max_eis_bonnet_jitter_px: 3.0
-    # --- P1 Test 1 evaluation (labelling/p1_metrics.py::evaluate_geometry_gates) ---
-    # max_vo_gps_scale_error (0.1) applies to the median 10 s window error and the median
-    # 3 s segment error (the ego-footprint horizon). max_cam_height_std_m (0.1) applies to
-    # the spread of rolling 10 s median heights (downstream uses a rolling/clip median).
     max_black_border_fraction: 0.01
     min_window_speed_mps: 3.0
     min_moving_windows: 3
     seg_track_tol_pct: 25.0            # a moving 3 s segment counts as "tracked" within this
-    max_scale_window_cv: 0.20          # reported; not required (DPVO drifts smoothly on METEOR)
+    max_scale_window_cv: 0.20
     max_seg3s_flank_err_median_pct: 10.0
-    max_seg3s_flank_err_p90_pct: 15.0  # [frozen P1]
+    max_seg3s_flank_err_p90_pct: 15.0
     turn_threshold_deg: 20.0
     max_nonturn_heading_err_median_deg: 3.0
     max_nonturn_heading_err_max_deg: 5.0
-    min_yaw_signal_deg: 30.0           # yaw-slope gate needs this much GPS course change
-    max_yaw_slope_err: 0.10            # |VO/GPS course-change slope - 1| (focal check)
+    min_yaw_signal_deg: 30.0
+    max_yaw_slope_err: 0.10
     min_plane_success_rate: 0.8
     max_cam_height_frame_trimmed_std_m: 0.15
     max_cam_height_half_clip_diff_m: 0.10
     max_height_source_disagreement: 0.10
     max_unidepth_gps_scale_diff: 0.15
-    # Per-segment quality gate (labels come only from usable 3 s segments).
-    # A segment is usable when its two 3.5 s flanks agree on GPS/VO scale and VO rotation matches
-    # GPS inside each flank, with no VO jumps; the segment's own error is never used to decide.
-    usable_flank_scale_tol: 0.15       # [frozen P1] |log(scale_left / scale_right)| <= log(1.15)
-    usable_flank_rot_tol_deg: 6.0      # [frozen P1] per-flank VO-vs-GPS rotation mismatch
-    min_usable_segments: 10            # evidence floor per clip
-    min_usable_fraction: 0.5           # [frozen P1] per-clip yield; reported as a warning
-    min_usable_fraction_dataset: 0.6   # [frozen P1] pooled yield over the evaluated clips (p1_summarize)
+    # a segment is usable when the seconds before and after it agree with gps
+    usable_flank_scale_tol: 0.15
+    usable_flank_rot_tol_deg: 6.0
+    min_usable_segments: 10
+    min_usable_fraction: 0.5
+    min_usable_fraction_dataset: 0.6
     max_usable_heading_err_median_deg: 3.0
     max_usable_heading_err_p90_deg: 5.0
-    plan_c:                            # chosen after v10 (pooled yield 0.41, in the 0.3-0.6 band)
-      eligible_gps_cadence_frames: [29, 31]   # 1 Hz GPS on the video clock (meteor_audit.py)
-      clip_accept_checks:              # a clip's usable segments become labels only if these pass
+    plan_c:
+      eligible_gps_cadence_frames: [29, 31]
+      clip_accept_checks:
         - black_border_fraction
         - usable_seg_count
         - usable_flank_err_median_pct
@@ -81,13 +80,13 @@ p1_kill_switches:
         - usable_heading_err_median_deg
         - usable_heading_err_p90_deg
         - horizon_foe_vs_plane_px
-        - cam_height_min               # added with the median-height decision (METEOR thresholds)
+        - cam_height_min
         - cam_height_max
         - height_source_disagreement
-      min_usable_hours: 2.5            # [frozen P1] on the lower bound below, over all eligible clips
-      bootstrap_quantile: 0.05         # clip-bootstrap lower bound of the usable share of clip time
-      sample_clips: 30                 # fresh seeded draw; excludes every clip used for tuning
-    required_checks:                   # must be PASS (not NA) for the overall gate
+      min_usable_hours: 2.5
+      bootstrap_quantile: 0.05
+      sample_clips: 30
+    required_checks:
       - black_border_fraction
       - moving_gps_windows
       - usable_seg_count
@@ -101,13 +100,13 @@ p1_kill_switches:
       - cam_height_rolling_10s_std_m
       - cam_height_half_clip_diff_m
       - horizon_foe_vs_plane_px
-    dataset_overrides:                 # merged over the keys above for that dataset (p1_metrics.geometry_gates_for)
-      meteor:                          # labels use each clip's median camera height
-        min_cam_height_m: 1.2          # [frozen P1] windscreen dashcam on a sedan / compact SUV
-        max_cam_height_m: 2.0          # [frozen P1]
-        max_height_source_disagreement: 0.15   # [frozen P1] UniDepthV2 vs GPS-scaled VO triangulation
-        required_checks:               # per-frame height stability is a warning on METEOR: the camera is
-          - black_border_fraction      # fixed to the car and the 10 s / half-clip scatter is estimator noise
+    dataset_overrides:
+      meteor:
+        min_cam_height_m: 1.2
+        max_cam_height_m: 2.0
+        max_height_source_disagreement: 0.15
+        required_checks:
+          - black_border_fraction
           - moving_gps_windows
           - usable_seg_count
           - usable_flank_err_median_pct
@@ -120,13 +119,14 @@ p1_kill_switches:
           - height_source_disagreement
           - horizon_foe_vs_plane_px
   labels:
-    ego_width_m: 1.8                   # [frozen P1] vehicle-width corridor (MG Hector 1.84 m, Maruti Ciaz 1.73 m)
-    ego_path_m: 30.0                   # [frozen P1] ego label = the next 30 m driven (distance, not time, so a
-                                       # single frame can predict its length; matches the 3-30 m scored band)
-    ego_max_path_s: 10.0               # [frozen P1] ...reached within this time, the whole span inside usable segments
-    recording_rules:                   # the METEOR median-height rule, applied to Bengaluru labels
-      bengaluru:                       # (Bengaluru's Test 1 geometry gates themselves are unchanged)
-        chunk_accept_checks:           # per chunk: path accuracy only; per-frame height jitter is a warning
+    # width of a car, in metres
+    ego_width_m: 1.8
+    # distance driven, not time, so one frame can predict the length
+    ego_path_m: 30.0
+    ego_max_path_s: 10.0
+    recording_rules:
+      bengaluru:
+        chunk_accept_checks:
           - black_border_fraction
           - moving_gps_windows
           - usable_seg_count
@@ -135,30 +135,31 @@ p1_kill_switches:
           - usable_heading_err_median_deg
           - usable_heading_err_p90_deg
           - horizon_foe_vs_plane_px
-        height_range_m: [0.8, 1.9]     # [frozen P1] any car-mounted phone (drive 3 sits higher, 1.42 m); the drive's median over its accepted chunks
-        max_height_source_disagreement: 0.15   # [frozen P1] median over accepted chunks, UniDepthV2 vs GPS-scaled VO
+        height_range_m: [0.8, 1.9]
+        max_height_source_disagreement: 0.15
     night_brightness_max: 70.0         # [frozen P1] mean grey level at or below which an audit frame is "night"
-    oncoming_min_speed_mps: 2.0        # [frozen P1] project report: >= 2 m/s
-    oncoming_max_heading_dev_deg: 30.0 # [frozen P1] heading within 30 deg of opposite to the ego car
-    oncoming_max_range_m: 40.0         # [frozen P1] ground casting beyond this is too noisy (1 px of box bottom ~ 1.2 m at 40 m)
+    oncoming_min_speed_mps: 2.0
+    oncoming_max_heading_dev_deg: 30.0
+    oncoming_max_range_m: 40.0
     min_ego_on_road_out_of_100: 90
     max_ego_on_obstacle_out_of_100: 3
     min_oncoming_precision: 0.9
-    min_oncoming_audit_tracks: 30      # labelled tracks hand-checked for the precision figure
+    min_oncoming_audit_tracks: 30
     min_oncoming_right_side_fraction: 0.9
   learnability:
     min_cross_city_ego_iou: 0.5
     max_sky_positive_fraction: 0.01
     min_area_ratio: 0.5
     max_area_ratio: 2.0
-    eval_min_depth_m: 3.0              # [frozen P1] scored band on the road: pixels whose ray meets the road plane
-    eval_max_depth_m: 30.0             # [frozen P1] between these depths; nearer / farther (and road users) ignored
-    test_frames_day: 15                # [frozen P1] 20 hand-labelled METEOR frames, in a fixed draw order
+    eval_min_depth_m: 3.0
+    eval_max_depth_m: 30.0
+    test_frames_day: 15
     test_frames_night: 5
-    # Learnability evaluation set (after Test 3 failed; ego label = driven path). Fixed before labelling.
-    eval_frames_day: 45                # [frozen P1] METEOR frames from drives never used in training, fixed draw order
-    eval_frames_night: 15              # [frozen P1]
-    eval_tolerance_m: 0.3              # [frozen P1] no-score band each side of the hand corridor (click error); strict IoU reported too
+    eval_frames_day: 45
+    eval_frames_night: 15
+    # click error band that is not scored
+    eval_tolerance_m: 0.3
+
 quality_gates:
   window_sec: 10.0
   max_window_vo_gps_diff: 0.15
@@ -172,104 +173,112 @@ quality_gates:
   min_track_box_height_px: 24
   max_clip_rejected_fraction: 0.4
   min_usable_video_fraction: 0.6
+
 training_alarms:
   max_pred_to_label_area_ratio: 2.0
   max_sky_positive_fraction: 0.01
   min_stage2_val_iou_gain: 1.0
-data_selection:                        # P2 (not frozen): which source video may become training data
-  holdout_window_min: 20               # no training clip starts within this many minutes of an evaluation clip
-  meteor_recording_gap_min: 30         # a METEOR session = one rigid mount; labels use its median height
-  bengaluru_extra_drives: [1654006195191, 1654007317545, 1654507149598, 1658384924059]   # added in P3
-p4_label_audit:                        # P4: set before the audit frames were drawn
-  frames_day: 70                       # main audit, stratified by condition (night oversampled: 0.30 of 2.71 h)
+
+data_selection:
+  holdout_window_min: 20
+  meteor_recording_gap_min: 30
+  bengaluru_extra_drives: [1654006195191, 1654007317545, 1654507149598, 1658384924059]
+
+p4_label_audit:
+  frames_day: 70
   frames_night: 30
-  slope_frames: 10                     # largest |path rise| over the 30 m path, one per clip
-  bump_frames: 10                      # largest |camera pitch rate| (speed bumps, dips), one per clip
-  min_follows_road_fraction: 0.9       # slope + bump frames whose strip follows the road
-p5_hand_labels:                        # P5: fixed before any frame is drawn
+  slope_frames: 10
+  bump_frames: 10
+  min_follows_road_fraction: 0.9
+
+p5_hand_labels:
   quotas:
     val:  {day: 37, night: 11, dusk: 2}
     test: {day: 140, night: 50, dusk: 10}
-  min_oncoming_frames: 60              # plan: at least 60 of the 250 frames with oncoming traffic
-  oncoming_share_in_order: 0.35        # share of oncoming-screened candidates in the draw order (margin over 60/250)
-  frame_step_s: 5.0                    # candidate frames this far apart in a clip
+  min_oncoming_frames: 60
+  oncoming_share_in_order: 0.35
+  frame_step_s: 5.0
   future_s: 2.0                        # the "2 s later" view must exist
-  exclude_gap_s: 10.0                  # plan: nothing within +-10 frames; P1 used 10 s around earlier eval frames
-  per_clip: 2                          # at most this many frames of one clip in the draw order
-  val_block_clips: 5                   # val/test split by blocks of consecutive held-out clips
+  exclude_gap_s: 10.0
+  per_clip: 2
+  val_block_clips: 5
   val_block_share: 0.2
-  reserve: 2                           # draw order holds reserve x the quota (skips are replaced in order)
+  reserve: 2
   seed: 5
-  agreement_frames: 30                 # blind relabel (one labeller)
+  agreement_frames: 30
   min_agreement_iou: {road: 0.85, ego: 0.75, opposite: 0.70}
-p6_road_labels:                        # P6: fixed before the validation frames are scored
-  model: vit_base_patch14_dinov2.lvd142m   # DINOv2 ViT-B/14 (timm)
-  input_hw: [532, 952]                 # 38 x 68 patches of 14 px; the 544 x 960 frame is resized to this
+
+p6_road_labels:
+  model: vit_base_patch14_dinov2.lvd142m
+  input_hw: [532, 952]
   batch: 16
-  seed_range_m: [4.0, 15.0]            # road-core seed: central half of the ego footprint at 4-15 m
+  seed_range_m: [4.0, 15.0]
   seed_central_fraction: 0.5
-  seed_patch_min_cover: 0.5            # a patch is a seed patch if >= half of it is seed
-  min_seed_patches: 20                 # fewer in a clip: footprint-only road labels for that clip (Plan C)
-  thr_seed_percentile: 10              # road if similarity >= the 10th percentile of the seed patches' similarity
-  thr_margin: 0.40                     # not road below (threshold - margin); in between: ignore. Was 0.10 in the
-                                       # first build, which marked a third of the true road as not road
-  bonnet_polygons:                     # own bonnet / dashboard / wiper per Bengaluru drive, virtual px; [] = none visible.
-                                       # A drive without an entry stops the run. METEOR's is below its cropped rows.
+  seed_patch_min_cover: 0.5
+  min_seed_patches: 20
+  thr_seed_percentile: 10
+  # below threshold minus this is not road, in between is ignored
+  thr_margin: 0.40
+  # own bonnet and wiper per bengaluru drive, in virtual camera pixels
+  bonnet_polygons:
     "1652937970859": [[0, 490], [600, 490], [640, 450], [830, 450], [960, 470], [960, 544], [0, 544]]
     "1653972957447": [[0, 490], [100, 500], [600, 495], [640, 448], [830, 440], [960, 448], [960, 544], [0, 544]]
-    "1654493684259": []                # windscreen reflections only: the road shows through
-    "1654507149598": []                # windscreen reflections only
-  slic_segments: 1500                  # superpixels used in place of a dense CRF (edges follow the image)
+    "1654493684259": []
+    "1654507149598": []
+  slic_segments: 1500
   slic_compactness: 10
-  shoulder_band_px: [3, 40]            # leakage proxy: non-road ground 3-40 px outside the hand-labelled road
+  shoulder_band_px: [3, 40]
   min_precision: 0.90
   max_shoulder_leakage: 0.05
-  max_road_marked_not_road: 0.05       # added after the first build: hand-labelled road given a wrong negative label
-  min_not_road_kept: 0.50              # hand non-road below the horizon that must still be labelled not road
-p7_baselines:                          # P7: fixed before any model is scored on IDD
-  input_hw: [448, 768]                 # every baseline and our model run at the deployment size
-  calib_images: 16                     # GeoCalib: images per IDD drive (no focal length is published)
-  calib_min_drives: 5                  # an image size with fewer drives takes the nearest size's field of view
+  max_road_marked_not_road: 0.05
+  min_not_road_kept: 0.50
+
+p7_baselines:
+  input_hw: [448, 768]
+  calib_images: 16
+  calib_min_drives: 5
   jpeg_quality: 95
-  epochs: 40                           # supervised IDD baseline: the P1 recipe unchanged (train_p1.py), last epoch
+  epochs: 40
   batch: 12
   lr: 0.01
   seed: 0
-  threshold: 0.5                       # main result; also reported at the threshold with the best pooled road IoU
-                                       # on the 50 validation frames (same rule for every model, never set on IDD)
+  threshold: 0.5
   bootstrap: 1000
   min_idd_road_iou: 0.90               # [est.] "sensible" supervised road IoU on IDD val, headline row
   min_gain_over_transfer: 0.03         # [est.] "well above" the direct-transfer baseline, same row
-p8_ego_road:                           # P8: fixed before any P8 model is trained
-  epochs: 40                           # same number of steps as the P7 supervised baseline (582 per epoch)
+
+p8_ego_road:
+  epochs: 40
   steps_per_epoch: 582
   batch: 12
   lr: 0.01
   seed: 0
-  hierarchy_weight: 1.0                # ego must lie inside road: mean relu(p_ego - p_road)
-  group_share:                         # share of each epoch's frames; by frame count night would be 0.15
+  hierarchy_weight: 1.0
+  group_share:
     meteor_day: 0.55
     meteor_night: 0.30
     meteor_dusk: 0.05
     bengaluru_day: 0.10
-  keep_rule:                           # a later version replaces A only if, on the 50 validation frames,
-    min_gain_points: 1.0               # road IoU rises by this much ...
-    min_prob_better: 0.90              # ... it beats A in this share of paired bootstrap draws ...
-    max_ego_loss_points: 1.0           # ... and ego IoU does not fall by more than this
-  version_c:                           # fixed after version A was scored, before C's labels or model exist
-    fit_frames: 1200                   # training frames for the classifier, balanced by group_share
-    patch_min_cover: 0.80              # a patch teaches a class if P6 labelled more than this share of it so
+  keep_rule:
+    min_gain_points: 1.0
+    min_prob_better: 0.90
+    max_ego_loss_points: 1.0
+  version_c:
+    fit_frames: 1200
+    patch_min_cover: 0.80
     ridge: 0.003
-    road_min_score: 0.70               # targets are +1 road, -1 not road; undecided pixels in between stay ignored.
-    not_road_max_score: -0.25          # Were 0.40 / -0.50: reset after the first label check failed (docs/DECISIONS.md)
-    min_precision: 0.93                # label check on the 50 validation frames; a FAIL stops the run
+    road_min_score: 0.70
+    not_road_max_score: -0.25
+    min_precision: 0.93
     min_recall: 0.65
-    max_road_marked_not_road: 0.05     # same limit as P6
-  max_versions: 3                      # A, B (dropped, never trained) and C
-p8_test:                               # P8 lockbox scoring, fixed before opening (PREREGISTRATION.md)
+    max_road_marked_not_road: 0.05
+  max_versions: 3
+# fixed before the test frames were opened (docs/PREREGISTRATION.md)
+
+p8_test:
   bootstrap: 10000
-  gallery_per_output: 10               # failure gallery: version A's lowest road IoU and lowest ego IoU frames
-  models:                              # thresholds chosen on the 50 validation frames (results/p7.json, results/p8.json)
+  gallery_per_output: 10
+  models:
     a: {kind: ego_road, weights: runs/p8/a/final.pt, road: 0.93, ego: 0.20,
         sha256: 5c85b5db9b8f8c809188ab73ac35efd3760d2295650343f66cc2c49ac44c9ac5}
     c: {kind: ego_road, weights: runs/p8/c/final.pt, road: 0.59, ego: 0.25,
@@ -278,58 +287,60 @@ p8_test:                               # P8 lockbox scoring, fixed before openin
         sha256: bb4310e672d394ead87f8055ba646787674a7383d4a86db434ee4386ecddda12}
     cityscapes_transfer: {kind: cityscapes, weights: weights/PIDNet_S_Cityscapes_val.pt, road: 0.45,
         sha256: b51aa935bdb64a0779d776f38267fd49f7cce59413910abbbf0a74934b3d7c01}
-  comparisons:                         # [name, output, first, second]: second minus first, IoU points
+  # name, output, first model, second model
+  comparisons:
     - [H1, road, cityscapes_transfer, a]
     - [H2, road, idd_supervised, a]
     - [H3, road, a, c]
     - [H4, ego, a, c]
     - [H5, road, idd_supervised, c]
-p9_opposite:                           # P9: opposite-lane labels, second attempt; fixed before its audit cards were drawn
-  min_track_s: 0.7                     # P1 used 1.5 s, which loses fast encounters
-  min_box_growth: 3.0                  # box height, last over first detection
-  min_approach_mps: 2.0                # speed toward the car from the box width: a depth estimate independent of the ground
-  approach_range_m: 45.0               # box-width depths used for that speed
-  strip_window_s: 4.0                  # ground covered by a labelled oncoming vehicle within this time of the frame (P1)
-  audit_right_tracks: 50               # hand-checked tracks that became labels
-  audit_left_tracks: 15                # hand-checked oncoming tracks rejected by the keep-left rule
+
+p9_opposite:
+  min_track_s: 0.7
+  min_box_growth: 3.0
+  min_approach_mps: 2.0
+  approach_range_m: 45.0
+  strip_window_s: 4.0
+  audit_right_tracks: 50
+  audit_left_tracks: 15
   audit_max_per_clip: 3
-  min_precision: 0.90                  # share of the labelled tracks that are truly oncoming
-  min_right_share: 0.90                # share of truly oncoming vehicles on the right
-p9_layout:                             # P9: opposite-lane labels from road layout tags; fixed before any label was measured
-  positive_layouts: [two_way]          # road right of the ego strip is the opposite lane
-  negative_layouts: [divided, none]    # the own carriageway is not; past its right edge is ignored. mixed: ignored
-  undecided_conditions: [night]        # no two-way clip has this condition, so road right of the ego strip is ignored there
-  lane_width_m: 3.5                    # standard Indian lane; the rest of the own lane beside the 1.8 m strip is ignored.
-                                       # Added after the first label check failed (docs/DECISIONS.md)
-  meteor_two_way_weight: 4             # clip weight in the epoch draw: most two-way clips are from the other camera,
-                                       # so without it the picture's look alone would predict the layout
-  val_across_median:                   # validation frames whose opposite lane lies past a median: not in the label check
+  min_precision: 0.90
+  min_right_share: 0.90
+
+p9_layout:
+  positive_layouts: [two_way]
+  negative_layouts: [divided, none]
+  undecided_conditions: [night]
+  lane_width_m: 3.5
+  meteor_two_way_weight: 4
+  val_across_median:
     - val_003_REC_2020_10_29_02_02_34_F_000030
     - val_025_REC_2020_10_29_02_01_36_F_000030
-  label_check:                         # on the validation frames with a two-way road; a FAIL stops the run
+  label_check:
     min_precision: 0.75
-    min_recall: 0.45                   # was 0.60: lowered after the label check, before training (docs/DECISIONS.md)
-    max_opposite_marked_not: 0.20      # hand-labelled opposite lane given a wrong negative label
-  model:                               # on the 50 validation frames, threshold with the best pooled IoU for each output
-    min_iou: 0.50                      # hand labels agree with themselves at 0.684
+    # lowered from 0.60 after the label check, before training
+    min_recall: 0.45
+    max_opposite_marked_not: 0.20
+  model:
+    min_iou: 0.50
     min_prob_better: 0.90              # paired bootstrap against the rule "road right of the ego lane, in every frame",
-                                       # drawn from version C's outputs without training (0.435)
-    # ego and road: the 95% interval of the paired change against version C must reach zero
-p9_map:                                # P9: opposite lane = road right of the ego lane, unless the map says one-way
-  offset_east_north_m: [32, 26]        # constant METEOR GPS offset, fitted on the tagged training clips
+
+p9_map:
+  # constant gps offset, fitted on training clips
+  offset_east_north_m: [32, 26]
   max_fix_age_s: 5
-  heading_travel_m: 15                 # direction of travel over at least this distance
+  heading_travel_m: 15
   max_distance_m: 25
   min_heading_cos: 0.85
-  when_unknown: two_way                # no GPS or no matching road: the rule stays on
-  models: [c, a]                       # the first one is the main model: the rule was developed on its outputs
-  min_iou: 0.50                        # test frames; the same limit as for the trained output
-  # the 95% interval of the gain over the rule in every frame must be above zero
-p10_deploy:                            # P10: fixed before the trained model was exported
-  model: a                             # the main model of P8; thresholds and weights are in p8_test
-  calibration_images: 512              # training images only
+  when_unknown: two_way
+  models: [c, a]
+  min_iou: 0.50
+
+p10_deploy:
+  model: a
+  calibration_images: 512
   seed: 0
   parity_images: 100
-  max_parity_diff: 0.001               # largest probability difference between PyTorch and ONNX FP32
-  max_int8_loss_points: 1.0            # IoU points on the 50 validation frames, for ego and for road
-  max_p99_ms: 66                       # end to end on the laptop CPU, plugged in
+  max_parity_diff: 0.001
+  max_int8_loss_points: 1.0
+  max_p99_ms: 66

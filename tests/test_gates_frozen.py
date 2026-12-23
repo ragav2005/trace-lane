@@ -1,8 +1,4 @@
-"""P1 thresholds are frozen: every value in p1_kill_switches is the one the P1 results were obtained with.
-
-Changing one is allowed only with a DECISIONS.md entry that says which value, why, and which result it
-affects; then update P1_HASH here in the same change.
-"""
+"""tests for the frozen limits."""
 import hashlib
 import json
 import os

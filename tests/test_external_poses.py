@@ -1,16 +1,13 @@
-"""MASt3R-SLAM trajectory hand-off: keyframe TUM file -> per-frame camera-to-world poses."""
+"""tests for loading camera poses from other tools."""
 import os
-import sys
 
 import numpy as np
 import pytest
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, "..", "labelling"))
-from p1_geometry_check import MAST3R_FOLDER_TS_FPS, load_external_poses  # noqa: E402
-from p1_metrics import matrix_to_quat  # noqa: E402
-from test_p1_metrics import make_drive  # noqa: E402
+from labelling.geometry.run_geometry import MAST3R_FOLDER_TS_FPS, load_external_poses
+from labelling.geometry.metrics import matrix_to_quat
+from test_geometry_metrics import make_drive
 
 
 def write_tum(path, idx, T, scale=1.0, origin=None):
@@ -29,7 +26,6 @@ def test_load_external_poses_recovers_trajectory(tmp_path, as_tcw):
     P = d["poses"]
     rng = np.random.default_rng(4)
     kf = np.unique(np.concatenate([[0], np.sort(rng.choice(np.arange(1, len(P) - 1), 60, replace=False)), [len(P) - 1]]))
-    # arbitrary SLAM world origin + scale; optionally stored as world-to-camera
     origin = np.eye(4)
     origin[:3, 3] = [3.0, -1.0, 7.0]
     stored = np.linalg.inv(origin @ P[kf]) if as_tcw else P[kf]
@@ -45,6 +41,6 @@ def test_load_external_poses_rejects_wrong_timebase(tmp_path):
     d = make_drive(duration=10.0)
     P = d["poses"]
     path = tmp_path / "traj.txt"
-    write_tum(path, np.arange(0, len(P)) * 2, P)  # e.g. subsample=2 compressing time
+    write_tum(path, np.arange(0, len(P)) * 2, P)
     with pytest.raises(ValueError):
         load_external_poses(str(path), len(P), 15.0)

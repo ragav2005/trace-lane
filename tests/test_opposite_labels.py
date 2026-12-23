@@ -1,9 +1,8 @@
-"""P9 opposite-lane strips: one clip end to end, storage, the audit draw, the report and the score."""
+"""tests for the opposite lane strips."""
 import csv
 import json
 import os
 import random
-import sys
 from argparse import Namespace
 from collections import Counter
 
@@ -12,17 +11,15 @@ import numpy as np
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [HERE, os.path.join(HERE, "..", "labelling")]
-import opposite_labels as P  # noqa: E402
-from ego_labels import load_gates  # noqa: E402
-from test_oncoming_labels import synthetic_clip  # noqa: E402
+from labelling.autolabel import opposite_from_tracks as P
+from labelling.autolabel.ego_lane import load_gates
+from test_oncoming_labels import synthetic_clip
 
 GATES = load_gates()["p9_opposite"]
 
 
 @pytest.fixture
 def done(tmp_path, monkeypatch):
-    """The synthetic clip processed and saved, with a manifest."""
     g = synthetic_clip(tmp_path)
     rows = [{"name": f"meteor_X_{2 * k:06d}", "dataset": "meteor", "clip": "X", "frame": str(2 * k)} for k in range(0, 45, 6)]
     names, strips, info = P.process_clip(g, rows, GATES)
@@ -35,7 +32,7 @@ def done(tmp_path, monkeypatch):
             w = csv.DictWriter(fh, fieldnames=list(data[0]))
             w.writeheader()
             w.writerows(data)
-    a = Namespace(out=str(out), labels=str(tmp_path), clips_csv=str(tmp_path / "clips.csv"), results=str(tmp_path / "p9.json"), seed=0)
+    a = Namespace(out=str(out), labels=str(tmp_path), clips_csv=str(tmp_path / "clips.csv"), results=str(tmp_path / "p9_opposite_lane.json"), seed=0)
     return a, rows, names, strips, info
 
 
@@ -89,8 +86,8 @@ def test_each_rule_can_reject_the_track(tmp_path, rule):
 
 def test_box_width_gives_about_the_true_approach_speed(tmp_path):
     ct = P.OppositeTracks(synthetic_clip(tmp_path), GATES)
-    assert ct.tracks[1]["approach_mps"] == pytest.approx(8.0, abs=1.2)  # coarse: assumed width, lens distortion
-    assert ct.approach({2})[2] == pytest.approx(-8.0, abs=0.5)          # leading car, same speed as ours
+    assert ct.tracks[1]["approach_mps"] == pytest.approx(8.0, abs=1.2)
+    assert ct.approach({2})[2] == pytest.approx(-8.0, abs=0.5)
 
 
 def test_extra_clip_list_is_outside_the_hold_out_and_the_training_set():

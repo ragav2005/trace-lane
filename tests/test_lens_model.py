@@ -1,21 +1,19 @@
-"""Fixed METEOR lens: projection, plumb-line valley and rotation scale (synthetic fisheye scenes)."""
+"""tests for the lens model."""
 import math
 import os
-import sys
 
 import cv2
 import numpy as np
 import pytest
 
 HERE = os.path.dirname(__file__)
-sys.path.insert(0, os.path.join(HERE, "..", "labelling"))
-from camera_norm import build_virtual_K  # noqa: E402
-from lens_model import (  # noqa: E402
+from labelling.geometry.camera import build_virtual_K
+from labelling.geometry.lens_model import (
     build_lens_remap, edge_chains, fit_lens_valley, kb_is_valid, kb_theta, lens_on_valley,
     pixels_to_bearings, rays_to_pixels,
 )
-from lens_scale import clip_foe_row, clip_yaw_steps, clip_yaw_track, pair_yaw_deg, yaw_slope_vs_gps  # noqa: E402
-from p1_metrics import gps_track_from_positions  # noqa: E402
+from labelling.geometry.lens_scale import clip_foe_row, clip_yaw_steps, clip_yaw_track, pair_yaw_deg, yaw_slope_vs_gps
+from labelling.geometry.metrics import gps_track_from_positions
 
 W, H = 1920, 1080
 C = ((W - 1) / 2.0, (H - 1) / 2.0)
@@ -26,9 +24,6 @@ def kb(lens):
     return lens["f"], lens["k1"], lens.get("k2", 0.0)
 
 
-# --------------------------------------------------------------------------- #
-# Synthetic scenes
-# --------------------------------------------------------------------------- #
 def street_segments(rng):
     segs = []
     for z0 in np.arange(4, 60, 3.0):
@@ -55,7 +50,7 @@ def render_street(lens, rng, distract=25):
         if ok.sum() >= 2:
             cv2.polylines(img, [np.round(uv[ok] * 4).astype(np.int32)], False, int(rng.uniform(190, 250)), 3,
                           cv2.LINE_AA, shift=2)
-    for _ in range(distract):  # genuinely curved distractors (wheels, foliage)
+    for _ in range(distract):
         centre = (int(rng.uniform(100, W - 100)), int(rng.uniform(100, H - 250)))
         axes = (int(rng.uniform(30, 160)), int(rng.uniform(30, 160)))
         cv2.ellipse(img, centre, axes, rng.uniform(0, 180), 0, rng.uniform(90, 360), int(rng.uniform(0, 60)), 3, cv2.LINE_AA)
@@ -70,7 +65,6 @@ def street_chains(lens, n_frames=5):
 
 
 def same_shape(f_a):
-    """k1 that keeps tan(theta) a pure scale of TRUE at focal f_a (a point on the true valley)."""
     r = np.linspace(50, 900, 30)
     tt = np.tan(kb_theta(r, TRUE["f"], TRUE["k1"]))
     k1 = min(np.linspace(-0.3, 0.3, 601), key=lambda k: np.std(np.tan(kb_theta(r, f_a, k)) / tt))
@@ -79,7 +73,7 @@ def same_shape(f_a):
 
 def drive(T=22.0, fps=5.0, v=8.0):
     t = np.arange(0, T + 1e-9, 1 / fps)
-    rate = np.zeros_like(t)  # deg/s, compass sense (right turn positive)
+    rate = np.zeros_like(t)
     rate[(t > 5) & (t < 9)] = 30 / 4
     rate[(t > 14) & (t < 19)] = -45 / 5
     yaw = np.concatenate([[0], np.cumsum(rate[:-1] * np.diff(t))])
@@ -89,8 +83,6 @@ def drive(T=22.0, fps=5.0, v=8.0):
 
 
 def render_dots(poses, seed=0, pitch_up_deg=0.0):
-    """Fisheye (TRUE lens) frames of a 3D dot field; poses = [(yaw_deg, east, north)]; the camera
-    is tilted up by ``pitch_up_deg`` (the horizon then sits below the image centre)."""
     rng = np.random.default_rng(seed)
     N = 6000
     P = np.stack([rng.uniform(-90, 130, N), rng.uniform(-8, 1.4, N), rng.uniform(-60, 200, N)], 1)
@@ -117,9 +109,6 @@ def render_dots(poses, seed=0, pitch_up_deg=0.0):
     return frames
 
 
-# --------------------------------------------------------------------------- #
-# Projection
-# --------------------------------------------------------------------------- #
 def test_projection_round_trip_and_valid_range():
     rng = np.random.default_rng(1)
     px = np.stack([rng.uniform(0, W, 500), rng.uniform(0, H, 500)], 1)
@@ -127,7 +116,7 @@ def test_projection_round_trip_and_valid_range():
     assert np.allclose(np.linalg.norm(rays, axis=1), 1.0)
     assert np.abs(rays_to_pixels(rays, *kb(TRUE), C) - px).max() < 1e-6
     assert kb_is_valid(900, -0.04, 0.0, 1101.0)
-    assert not kb_is_valid(900, -0.40, 0.0, 1101.0)   # r(theta) folds back before the image corner
+    assert not kb_is_valid(900, -0.40, 0.0, 1101.0)
 
 
 def test_remap_matches_opencv_fisheye():
@@ -146,16 +135,12 @@ def test_lens_on_valley_refuses_extrapolation():
         lens_on_valley(shape, 1200.0)
 
 
-# --------------------------------------------------------------------------- #
-# Shape: straight lines pin the lens up to scale
-# --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("lens", [TRUE, dict(TRUE, cx=C[0] + 15.0, cy=C[1] - 12.0), dict(TRUE, f=1200.0, k1=0.0)])
 def test_valley_recovers_lens_shape(lens):
     v = fit_lens_valley(street_chains(lens), C, float(np.hypot(W, H) / 2))
     assert v["valley_f"][0] <= lens["f"] <= v["valley_f"][-1]
     on = lens_on_valley(v, lens["f"])
     assert on["k1"] == pytest.approx(lens["k1"], abs=0.01)
-    # anywhere on the valley the view is the true one up to a near-uniform scale
     r = np.linspace(50, 900, 10)
     for f_a in (lens["f"] * 0.9, lens["f"] * 1.1):
         o = lens_on_valley(v, f_a)
@@ -173,9 +158,6 @@ def test_valley_needs_straight_edges():
         fit_lens_valley(edge_chains(img), C, float(np.hypot(W, H) / 2))
 
 
-# --------------------------------------------------------------------------- #
-# Scale: image yaw vs GPS course
-# --------------------------------------------------------------------------- #
 def test_pair_yaw_sign_right_turn_positive():
     frames = render_dots([(0.0, 0.0, 0.0), (1.5, 0.3, 1.6), (3.0, 0.6, 3.2)])
     Kv = build_virtual_K(960, 544, 60.0)
@@ -187,7 +169,6 @@ def test_pair_yaw_sign_right_turn_positive():
 
 
 def test_yaw_slope_matches_filtered_gps_and_finds_lag():
-    """Signal-level check: image yaw = 1.1 x heading, GPS 1 Hz with a 3 s late clock."""
     t, yaw, e, n = drive(T=40.0)
     lag = 3.0
     tg = np.arange(0, 41, 1.0)
@@ -232,14 +213,10 @@ def test_scale_recovers_focal_from_wrong_start():
         assert r["slope"] * f_a == pytest.approx(TRUE["f"], rel=0.03)
 
 
-# --------------------------------------------------------------------------- #
-# Virtual pitch (camera mounted tilted up)
-# --------------------------------------------------------------------------- #
 def test_virtual_pitch_moves_axis_and_masks_overlay_rows():
     Kv = build_virtual_K(960, 544, 60.0)
     mx, my = build_lens_remap(Kv, (960, 544), TRUE, (W, H), pitch_deg=10.0, src_max_row=1030.0)
     cy_v = (544 - 1) / 2.0
-    # the virtual principal point looks 10 deg below the source axis
     y_src = float(my[int(round(cy_v)), 480])
     assert y_src == pytest.approx(C[1] + kb_radius_at(math.radians(10.0)), abs=1.0)
     assert (my[-1] == -1).any() or my[-1].max() <= 1030.0
@@ -252,7 +229,7 @@ def kb_radius_at(theta):
 
 def test_foe_row_recovers_mount_pitch_and_pitch_recentres_it():
     Kv = build_virtual_K(960, 544, 60.0)
-    poses = [(0.0, 0.0, 1.6 * i) for i in range(16)]   # straight drive, 8 m/s at 5 fps
+    poses = [(0.0, 0.0, 1.6 * i) for i in range(16)]
     frames = render_dots(poses, pitch_up_deg=8.0)
     mx, my = build_lens_remap(Kv, (960, 544), TRUE, (W, H))
     gv = [cv2.remap(f, mx, my, cv2.INTER_LINEAR) for f in frames]

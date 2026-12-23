@@ -1,4 +1,4 @@
-"""P10: from a decoded camera frame to the ego-lane and road masks, on the CPU with ONNX Runtime."""
+"""camera frame to ego lane and road masks with onnx runtime."""
 from __future__ import annotations
 
 import time
@@ -12,30 +12,27 @@ STD = np.array([0.229, 0.224, 0.225], np.float32) * 255
 
 
 class LanePipeline:
-    """``maps``: x and y source coordinates of the virtual camera (geometry files of P3). Thresholds: (ego, road)."""
-
     stages = ("camera", "input", "model", "masks")
 
-    def __init__(self, onnx: str, maps: tuple[np.ndarray, np.ndarray], thresholds: tuple[float, float], threads: int = 8) -> None:
+    def __init__(self, onnx: str, maps: tuple[np.ndarray, np.ndarray] | None, thresholds: tuple[float, float], threads: int = 8) -> None:
         so = ort.SessionOptions()
         so.intra_op_num_threads, so.inter_op_num_threads = threads, 1
         self.net = ort.InferenceSession(onnx, so, providers=["CPUExecutionProvider"])
         i = self.net.get_inputs()[0]
         self.name, (self.h, self.w) = i.name, i.shape[2:]
-        self.maps = cv2.convertMaps(*(m.astype(np.float32) for m in maps), cv2.CV_16SC2)
+        self.maps = None if maps is None else cv2.convertMaps(*(m.astype(np.float32) for m in maps), cv2.CV_16SC2)
         self.thresholds = thresholds
         self.scale, self.shift = (1 / STD)[:, None, None], (-MEAN / STD)[:, None, None]
 
+    # must match the training pre-processing
     def prepare(self, view: np.ndarray) -> np.ndarray:
-        """Same values as the training pre-processing: resize, RGB, ImageNet mean and standard deviation."""
         x = cv2.resize(view, (self.w, self.h), interpolation=cv2.INTER_LINEAR)
         return np.stack([x[..., c].astype(np.float32) * s + b
                          for c, s, b in zip((2, 1, 0), self.scale.ravel(), self.shift.ravel())])[None].astype(np.float32)
 
     def __call__(self, frame: np.ndarray) -> tuple[np.ndarray, list[np.ndarray], list[float]]:
-        """Virtual-camera view, [ego, road] masks at its size, and the milliseconds of each stage."""
         t = [time.perf_counter()]
-        view = cv2.remap(frame, *self.maps, cv2.INTER_LINEAR)
+        view = frame if self.maps is None else cv2.remap(frame, *self.maps, cv2.INTER_LINEAR)
         t.append(time.perf_counter())
         x = self.prepare(view)
         t.append(time.perf_counter())

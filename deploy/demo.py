@@ -1,17 +1,9 @@
-"""P10: live overlay of the ego lane and the road on a video, with the measured speed.
-
-  python deploy/demo.py --video clip.MP4 --geometry clip_geometry.npz                    # window; q quits
-  python deploy/demo.py --video clip.MP4 --geometry clip_geometry.npz --save out.mp4 --no-window
-
-The video plays in real time at ``--fps`` (15). Frames are decoded in a second thread. The time shown is camera frame to
-masks, the same as in deploy/benchmark.py; "shown" is the frame rate that was really reached, drawing included.
-"""
+"""live overlay of the ego lane and road on a video."""
 from __future__ import annotations
 
 import argparse
 import os
 import queue
-import sys
 import threading
 import time
 from collections import deque
@@ -20,11 +12,10 @@ import cv2
 import numpy as np
 import yaml
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pipeline import LanePipeline  # noqa: E402
+from deploy.pipeline import LanePipeline
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-ROAD, EGO = (200, 140, 40), (60, 200, 60)      # BGR
+ROAD, EGO = (200, 140, 40), (60, 200, 60)
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
 
@@ -36,7 +27,6 @@ def blend(img: np.ndarray, mask: np.ndarray, color: tuple[int, int, int], alpha:
 
 
 def draw(view: np.ndarray, ego: np.ndarray, road: np.ndarray, lines: list[str]) -> np.ndarray:
-    """Overlay on a copy of ``view``: road, ego lane with its outline, a text panel and a legend."""
     img = view.copy()
     blend(img, road & ~ego, ROAD, 0.35)
     blend(img, ego, EGO, 0.45)
@@ -124,10 +114,11 @@ def play(pipe: LanePipeline, video: str, fps: float, title: str, save: str | Non
 
 
 def main() -> None:
-    at = lambda *p: os.path.join(ROOT, *p)  # noqa: E731
+    at = lambda *p: os.path.join(ROOT, *p)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--video", required=True)
-    ap.add_argument("--geometry", required=True, help="file with the lens maps map_x and map_y")
+    ap.add_argument("--video", default=at("docs", "media", "sample.mp4"))
+    ap.add_argument("--geometry", default=None, help="file with the lens maps map_x and map_y")
+    ap.add_argument("--model", default=at("models", "trace_lane_int8.onnx"))
     ap.add_argument("--title", default="trace-lane")
     ap.add_argument("--fps", type=float, default=15)
     ap.add_argument("--start", type=float, default=0, help="seconds into the video")
@@ -138,11 +129,12 @@ def main() -> None:
     a = ap.parse_args()
     with open(at("configs", "gates.yaml"), encoding="utf-8") as fh:
         g = yaml.safe_load(fh)
-    name = g["p10_deploy"]["model"]
-    m = g["p8_test"]["models"][name]
-    with np.load(a.geometry) as z:
-        maps = z["map_x"], z["map_y"]
-    pipe = LanePipeline(at("runs", "p10", f"{name}_768x448_int8.onnx"), maps, (m["ego"], m["road"]), a.threads)
+    m = g["p8_test"]["models"][g["p10_deploy"]["model"]]
+    maps = None
+    if a.geometry:
+        with np.load(a.geometry) as z:
+            maps = z["map_x"], z["map_y"]
+    pipe = LanePipeline(a.model, maps, (m["ego"], m["road"]), a.threads)
     print(play(pipe, a.video, a.fps, a.title, a.save, not a.no_window, a.start, a.seconds))
 
 

@@ -1,6 +1,6 @@
 # P5 labelling guideline
 
-One page, written before labelling; the rules added while labelling are listed in `docs/DECISIONS.md` (P5). Tool: `labelling/hand_label_p5.py`. Example frames from the validation set, the image beside its label (blue road, green ego, magenta opposite), are in `docs/p5_examples/`:
+One page, written before labelling; the rules added while labelling are listed in `docs/DECISIONS.md` (P5). Tool: `labelling/handlabel/frame_tool.py`. Example frames from the validation set, the image beside its label (blue road, green ego, magenta opposite), are in `docs/p5_examples/`:
 narrow two-way street (#1), car on the wrong side (#11), far carriageway beyond a divider (#3), divided road with no opposite lane (#17), night headlights beyond a median (#85), and a junction with a turn (#31).
 
 ## Road (layer 1, polygons)

@@ -1,0 +1,167 @@
+{
+ "label_set": {
+  "frames": 49182,
+  "by_condition": {
+   "day": 43747,
+   "night": 5435
+  },
+  "by_dataset": {
+   "bengaluru": 3572,
+   "meteor": 45610
+  },
+  "clips": 285,
+  "recordings": 31,
+  "stride_fps": 5
+ },
+ "rejection_report": {
+  "clip_level_from_p3": {
+   "bengaluru": {
+    "candidate_hours": 1.75,
+    "clips": 105,
+    "accepted_clips": 28,
+    "accepted_share": 0.267,
+    "failing_share_by_check": {
+     "usable_flank_err_p90_pct": 0.352,
+     "usable_heading_err_p90_deg": 0.343,
+     "usable_seg_count": 0.267,
+     "usable_heading_err_median_deg": 0.238,
+     "moving_gps_windows": 0.19,
+     "usable_flank_err_median_pct": 0.181,
+     "recording_height_rule": 0.152,
+     "horizon_foe_vs_plane_px": 0.038
+    }
+   },
+   "meteor": {
+    "candidate_hours": 11.58,
+    "clips": 718,
+    "accepted_clips": 257,
+    "accepted_share": 0.367,
+    "failing_share_by_check": {
+     "usable_flank_err_p90_pct": 0.408,
+     "usable_heading_err_p90_deg": 0.294,
+     "usable_seg_count": 0.259,
+     "height_source_disagreement": 0.241,
+     "cam_height_max": 0.199,
+     "cam_height_min": 0.194,
+     "usable_heading_err_median_deg": 0.181,
+     "usable_flank_err_median_pct": 0.152,
+     "horizon_foe_vs_plane_px": 0.05
+    }
+   }
+  },
+  "frame_level_in_accepted_clips": {
+   "bengaluru": {
+    "clips": 28,
+    "frames_at_stride": 8400,
+    "written": 3572,
+    "written_share": 0.425,
+    "dropped_share_by_reason": {
+     "path_not_in_clip": 0.086,
+     "too_slow": 0.11,
+     "outside_usable": 0.372,
+     "no_scale": 0.0,
+     "unreadable": 0.0,
+     "uphill_above_horizon": 0.006
+    },
+    "written_without_ego_px": 0
+   },
+   "meteor": {
+    "clips": 257,
+    "frames_at_stride": 76419,
+    "written": 45610,
+    "written_share": 0.597,
+    "dropped_share_by_reason": {
+     "path_not_in_clip": 0.078,
+     "too_slow": 0.019,
+     "outside_usable": 0.306,
+     "no_scale": 0.0,
+     "unreadable": 0.0,
+     "uphill_above_horizon": 0.001
+    },
+    "written_without_ego_px": 263
+   },
+   "all": {
+    "clips": 285,
+    "frames_at_stride": 84819,
+    "written": 49182,
+    "written_share": 0.58,
+    "dropped_share_by_reason": {
+     "path_not_in_clip": 0.078,
+     "too_slow": 0.028,
+     "outside_usable": 0.313,
+     "no_scale": 0.0,
+     "unreadable": 0.0,
+     "uphill_above_horizon": 0.001
+    },
+    "written_without_ego_px": 263
+   }
+  }
+ },
+ "gate_no_label_above_horizon": {
+  "frames_checked": 49182,
+  "frames_with_ego_above_horizon": 0,
+  "unreadable_labels": 0,
+  "pixels": 0,
+  "examples": [],
+  "result": "PASS"
+ },
+ "gate_ego_on_road": {
+  "judged": 98,
+  "on_road": 98,
+  "on_vehicle": 0,
+  "on_road_per_100": 100.0,
+  "on_vehicle_per_100": 0.0,
+  "by_condition": {
+   "day": {
+    "frames": 69,
+    "on_road": 69,
+    "on_vehicle": 0
+   },
+   "night": {
+    "frames": 29,
+    "on_road": 29,
+    "on_vehicle": 0
+   }
+  },
+  "not_scored_no_ego_px": [
+   "28",
+   "73"
+  ],
+  "not_scored_unjudgeable": [],
+  "min_on_road_per_100": 90,
+  "max_on_vehicle_per_100": 3,
+  "result": "PASS"
+ },
+ "gate_slope_and_bump": {
+  "frames": 19,
+  "follows_road": 19,
+  "slope": {
+   "frames": 9,
+   "follows_road": 9
+  },
+  "bump": {
+   "frames": 10,
+   "follows_road": 10
+  },
+  "not_scored_no_ego_px": [
+   "109"
+  ],
+  "min_fraction": 0.9,
+  "result": "PASS"
+ },
+ "audit_marks": "results/p4_ego_audit.csv (owner, by eye on runs/labels_p4/audit sheets)",
+ "known_issues": {
+  "condition_tag": {
+   "what": "day/night is mean virtual-view brightness <= 70 (frozen P1 threshold)",
+   "problem": "about 1 in 4 audit frames is tagged wrongly by eye: streetlit night scenes read as day (e.g. #1, #8, #21, #74), dark daytime scenes (rain, underpasses, wiper) as night (e.g. #12, #19, #85, #92)",
+   "affects": [
+    "by_condition splits in this file",
+    "P2 day/night hours",
+    "P5 stratification by condition",
+    "per-condition results later"
+   ],
+   "not_affected": "the ego audit gate: every judged frame is on road",
+   "status": "open: to be settled before P5"
+  }
+ }
+}

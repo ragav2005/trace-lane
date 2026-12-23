@@ -1,15 +1,11 @@
-"""P9 road map: positions, one-way / two-way answers, the GPS offset fit, and the rule that uses them."""
-import os
-import sys
+"""tests for the road map lookup."""
 
 import numpy as np
 import pytest
 
-for d in ("labelling", "eval", "training"):
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", d))
-import p9_eval as P  # noqa: E402
-import p9_map_eval as M  # noqa: E402
-import road_map as R  # noqa: E402
+from evaluation import score_opposite as P
+from evaluation import score_road_map as M
+from labelling.autolabel import road_map as R
 
 C = {"max_fix_age_s": 5, "heading_travel_m": 15, "max_distance_m": 25, "min_heading_cos": 0.85, "when_unknown": "two_way"}
 LAT, LON = 17.41, 78.41

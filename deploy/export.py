@@ -1,11 +1,4 @@
-"""P10: export the ego + road model to ONNX, make the INT8 version and check both on the validation frames.
-
-  python deploy/export.py --size 768x448      # -> runs/p10/a_768x448_{fp32,int8}.onnx, results/p10.json
-
-The exported graph holds the main branch only (no auxiliary or boundary head) and returns the ego and road probability at
-1/8 of the input size. INT8: static, per channel, calibrated on training images from both datasets, day, dusk and night.
-Limits are in configs/gates.yaml (p10_deploy).
-"""
+"""export the model to onnx, quantize it to int8 and check both."""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +7,6 @@ import glob
 import hashlib
 import os
 import random
-import sys
 
 import cv2
 import numpy as np
@@ -25,11 +17,9 @@ from onnxruntime.quantization import CalibrationDataReader, QuantFormat, QuantTy
 from onnxruntime.quantization.shape_inference import quant_pre_process
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-for d in ("eval", "labelling", "training"):
-    sys.path.insert(0, os.path.join(ROOT, d))
-import p8_eval as V  # noqa: E402
-import p8_test as T  # noqa: E402
-from p1_model import build_model, to_tensor  # noqa: E402
+from evaluation import score_model as V
+from evaluation import score_test as T
+from training.model import build_model, to_tensor
 
 OUTPUTS = ("ego", "road")
 
@@ -44,7 +34,6 @@ class Deploy(torch.nn.Module):
 
 
 def deploy_model(weights: str) -> Deploy:
-    """Main branch of a training checkpoint; only the auxiliary heads may be left out."""
     sd = torch.load(weights, map_location="cpu", weights_only=True)["model"]
     net = build_model(augment=False)
     missing, extra = net.load_state_dict(sd, strict=False)
@@ -58,7 +47,6 @@ def prepare(bgr: np.ndarray, hw: tuple[int, int]) -> np.ndarray:
 
 
 def calibration_images(folder: str, conditions: str, n: int, seed: int) -> list[str]:
-    """``n`` training images, the same number from every dataset and condition as far as they go."""
     with open(conditions, encoding="utf-8-sig") as fh:
         rows = [r for r in csv.DictReader(fh) if r["set"] == "train"]
     rng, groups = random.Random(seed), {}
@@ -91,15 +79,15 @@ def full_size(p: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
 
 
 def main() -> None:
-    from p4_labels import update_results
-    at = lambda *p: os.path.join(ROOT, *p)  # noqa: E731
+    from labelling.autolabel.label_report import update_results
+    at = lambda *p: os.path.join(ROOT, *p)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--size", default="768x448")
     ap.add_argument("--images", default=at("runs", "p9_tag_images"))
-    ap.add_argument("--conditions", default=at("results", "clip_conditions.csv"))
+    ap.add_argument("--conditions", default=at("results", "p5_clip_conditions.csv"))
     ap.add_argument("--val", default=at("data", "p5_val"))
     ap.add_argument("--out", default=at("runs", "p10"))
-    ap.add_argument("--results", default=at("results", "p10.json"))
+    ap.add_argument("--results", default=at("results", "p10_deploy.json"))
     ap.add_argument("--threads", type=int, default=8)
     a = ap.parse_args()
     with open(at("configs", "gates.yaml"), encoding="utf-8") as fh:

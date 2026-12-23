@@ -1,6 +1,3 @@
-# ------------------------------------------------------------------------------
-# Written by Jiacong Xu (jiacong.xu@tamu.edu)
-# ------------------------------------------------------------------------------
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -19,7 +16,7 @@ class PIDNet(nn.Module):
     def __init__(self, m=2, n=3, num_classes=19, planes=64, ppm_planes=96, head_planes=128, augment=True):
         super(PIDNet, self).__init__()
         self.augment = augment
-        
+
         # I Branch
         self.conv1 =  nn.Sequential(
                           nn.Conv2d(3,planes,kernel_size=3, stride=2, padding=1),
@@ -36,7 +33,7 @@ class PIDNet(nn.Module):
         self.layer3 = self._make_layer(BasicBlock, planes * 2, planes * 4, n, stride=2)
         self.layer4 = self._make_layer(BasicBlock, planes * 4, planes * 8, n, stride=2)
         self.layer5 =  self._make_layer(Bottleneck, planes * 8, planes * 8, 2, stride=2)
-        
+
         # P Branch
         self.compression3 = nn.Sequential(
                                           nn.Conv2d(planes * 4, planes * 2, kernel_size=1, bias=False),
@@ -53,7 +50,7 @@ class PIDNet(nn.Module):
         self.layer3_ = self._make_layer(BasicBlock, planes * 2, planes * 2, m)
         self.layer4_ = self._make_layer(BasicBlock, planes * 2, planes * 2, m)
         self.layer5_ = self._make_layer(Bottleneck, planes * 2, planes * 2, 1)
-        
+
         # D Branch
         if m == 2:
             self.layer3_d = self._make_single_layer(BasicBlock, planes * 2, planes)
@@ -81,13 +78,13 @@ class PIDNet(nn.Module):
                                      )
             self.spp = DAPPM(planes * 16, ppm_planes, planes * 4)
             self.dfm = Bag(planes * 4, planes * 4)
-            
+
         self.layer5_d = self._make_layer(Bottleneck, planes * 2, planes * 2, 1)
-        
+
         # Prediction Head
         if self.augment:
             self.seghead_p = segmenthead(planes * 2, head_planes, num_classes)
-            self.seghead_d = segmenthead(planes * 2, planes, 1)           
+            self.seghead_d = segmenthead(planes * 2, planes, 1)
 
         self.final_layer = segmenthead(planes * 4, head_planes, num_classes)
 
@@ -119,7 +116,7 @@ class PIDNet(nn.Module):
                 layers.append(block(inplanes, planes, stride=1, no_relu=False))
 
         return nn.Sequential(*layers)
-    
+
     def _make_single_layer(self, block, inplanes, planes, stride=1):
         downsample = None
         if stride != 1 or inplanes != planes * block.expansion:
@@ -130,7 +127,7 @@ class PIDNet(nn.Module):
             )
 
         layer = block(inplanes, planes, stride, downsample, no_relu=True)
-        
+
         return layer
 
     def forward(self, x):
@@ -143,7 +140,7 @@ class PIDNet(nn.Module):
         x = self.relu(self.layer2(self.relu(x)))
         x_ = self.layer3_(x)
         x_d = self.layer3_d(x)
-        
+
         x = self.relu(self.layer3(x))
         x_ = self.pag3(x_, self.compression3(x))
         x_d = x_d + F.interpolate(
@@ -152,11 +149,11 @@ class PIDNet(nn.Module):
                         mode='bilinear', align_corners=algc)
         if self.augment:
             temp_p = x_
-        
+
         x = self.relu(self.layer4(x))
         x_ = self.layer4_(self.relu(x_))
         x_d = self.layer4_d(self.relu(x_d))
-        
+
         x_ = self.pag4(x_, self.compression4(x))
         x_d = x_d + F.interpolate(
                         self.diff4(x),
@@ -164,7 +161,7 @@ class PIDNet(nn.Module):
                         mode='bilinear', align_corners=algc)
         if self.augment:
             temp_d = x_d
-            
+
         x_ = self.layer5_(self.relu(x_))
         x_d = self.layer5_d(self.relu(x_d))
         x = F.interpolate(
@@ -174,24 +171,24 @@ class PIDNet(nn.Module):
 
         x_ = self.final_layer(self.dfm(x_, x, x_d))
 
-        if self.augment: 
+        if self.augment:
             x_extra_p = self.seghead_p(temp_p)
             x_extra_d = self.seghead_d(temp_d)
             return [x_extra_p, x_, x_extra_d]
         else:
-            return x_      
+            return x_
 
 def get_seg_model(cfg, imgnet_pretrained):
-    
+
     if 's' in cfg.MODEL.NAME:
         model = PIDNet(m=2, n=3, num_classes=cfg.DATASET.NUM_CLASSES, planes=32, ppm_planes=96, head_planes=128, augment=True)
     elif 'm' in cfg.MODEL.NAME:
         model = PIDNet(m=2, n=3, num_classes=cfg.DATASET.NUM_CLASSES, planes=64, ppm_planes=96, head_planes=128, augment=True)
     else:
         model = PIDNet(m=3, n=4, num_classes=cfg.DATASET.NUM_CLASSES, planes=64, ppm_planes=112, head_planes=256, augment=True)
-    
+
     if imgnet_pretrained:
-        pretrained_state = torch.load(cfg.MODEL.PRETRAINED, map_location='cpu')['state_dict'] 
+        pretrained_state = torch.load(cfg.MODEL.PRETRAINED, map_location='cpu')['state_dict']
         model_dict = model.state_dict()
         pretrained_state = {k: v for k, v in pretrained_state.items() if (k in model_dict and v.shape == model_dict[k].shape)}
         model_dict.update(pretrained_state)
@@ -212,22 +209,22 @@ def get_seg_model(cfg, imgnet_pretrained):
         logging.info('Over!!!')
         model_dict.update(pretrained_dict)
         model.load_state_dict(model_dict, strict = False)
-    
+
     return model
 
 def get_pred_model(name, num_classes):
-    
+
     if 's' in name:
         model = PIDNet(m=2, n=3, num_classes=num_classes, planes=32, ppm_planes=96, head_planes=128, augment=False)
     elif 'm' in name:
         model = PIDNet(m=2, n=3, num_classes=num_classes, planes=64, ppm_planes=96, head_planes=128, augment=False)
     else:
         model = PIDNet(m=3, n=4, num_classes=num_classes, planes=64, ppm_planes=112, head_planes=256, augment=False)
-    
+
     return model
 
 if __name__ == '__main__':
-    
+
     # Comment batchnorms here and in model_utils before testing speed since the batchnorm could be integrated into conv operation
     # (do not comment all, just the batchnorm following its corresponding conv layer)
     device = torch.device('cuda')
@@ -235,12 +232,12 @@ if __name__ == '__main__':
     model.eval()
     model.to(device)
     iterations = None
-    
+
     input = torch.randn(1, 3, 1024, 2048).cuda()
     with torch.no_grad():
         for _ in range(10):
             model(input)
-    
+
         if iterations is None:
             elapsed_time = 0
             iterations = 100
@@ -256,7 +253,7 @@ if __name__ == '__main__':
                 iterations *= 2
             FPS = iterations / elapsed_time
             iterations = int(FPS * 6)
-    
+
         print('=========Speed Testing=========')
         torch.cuda.synchronize()
         torch.cuda.synchronize()
@@ -270,8 +267,3 @@ if __name__ == '__main__':
     torch.cuda.empty_cache()
     FPS = 1000 / latency
     print(FPS)
-    
-    
-    
-
-

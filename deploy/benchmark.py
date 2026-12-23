@@ -1,10 +1,4 @@
-"""P10: end-to-end speed on this laptop, from a decoded frame in memory to the two masks.
-
-  python deploy/benchmark.py --name plugged_in                 # 200 warm-up and 2,000 timed frames -> results/p10.json
-  python deploy/benchmark.py --name plugged_in_10min --minutes 10
-
-Real frames of local METEOR videos; decoding is not timed. Power source and governor are stored with the numbers.
-"""
+"""end-to-end speed on the cpu, from a decoded frame to the two masks."""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +6,6 @@ import glob
 import json
 import os
 import platform
-import sys
 import time
 
 import cv2
@@ -21,8 +14,7 @@ import onnxruntime as ort
 import psutil
 import yaml
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pipeline import LanePipeline  # noqa: E402
+from deploy.pipeline import LanePipeline
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
@@ -44,7 +36,6 @@ def machine() -> dict:
 
 
 def frames(videos: list[str], every: int):
-    """(clip, frame) from the videos, over and over."""
     while True:
         for v in videos:
             cap, k = cv2.VideoCapture(v), 0
@@ -64,7 +55,6 @@ def stats(ms: np.ndarray) -> dict:
 
 
 def summary(ms: np.ndarray, at_s: np.ndarray, max_p99: float) -> dict:
-    """``ms``: frames x stages; ``at_s``: when each frame was finished."""
     total = ms.sum(1)
     res = {"frames": len(ms), **stats(total), "stages_p50_ms": {k: round(float(v), 1) for k, v in zip(LanePipeline.stages, np.median(ms, 0))},
            "target_p99_ms": max_p99, "target_met": bool(np.percentile(total, 99) <= max_p99)}
@@ -76,7 +66,7 @@ def summary(ms: np.ndarray, at_s: np.ndarray, max_p99: float) -> dict:
 
 
 def main() -> None:
-    at = lambda *p: os.path.join(ROOT, *p)  # noqa: E731
+    at = lambda *p: os.path.join(ROOT, *p)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--name", required=True, help="row name in the results, such as plugged_in or battery")
     ap.add_argument("--precision", choices=["int8", "fp32"], default="int8")
@@ -87,13 +77,13 @@ def main() -> None:
     ap.add_argument("--minutes", type=float, default=0, help="run this long instead of a number of frames")
     ap.add_argument("--videos", default=at("data", "raw", "meteor", "extracted", "METEOR_Dataset", "Raw Videos"))
     ap.add_argument("--geometry", default=at("runs", "p3_geometry_meteor"))
-    ap.add_argument("--results", default=at("results", "p10.json"))
+    ap.add_argument("--results", default=at("results", "p10_deploy.json"))
     a = ap.parse_args()
     with open(at("configs", "gates.yaml"), encoding="utf-8") as fh:
         g = yaml.safe_load(fh)
     c = g["p10_deploy"]
     m = g["p8_test"]["models"][c["model"]]
-    geo = lambda v: os.path.join(a.geometry, f"meteor_{os.path.basename(v)[:-4]}_geometry.npz")  # noqa: E731
+    geo = lambda v: os.path.join(a.geometry, f"meteor_{os.path.basename(v)[:-4]}_geometry.npz")
     videos = [v for v in sorted(glob.glob(os.path.join(a.videos, "*.MP4"))) if os.path.exists(geo(v))]
     if not videos:
         raise SystemExit(f"no video with a camera file in {a.videos}")
