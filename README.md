@@ -1,20 +1,27 @@
 <h1 align="center">trace-lane</h1>
 
 <p align="center">
-  <b>Ego-lane and road segmentation for Indian roads.</b><br>
-  Trained without a hand-drawn training mask. Runs in real time on a laptop CPU.
+  <b>An automatic labelling pipeline for Indian roads, and the model it trained.</b><br>
+  Dashcam video in, ego-lane and road masks out. No hand-drawn training masks, real time on a laptop CPU.
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="Code licence: MIT" src="https://img.shields.io/badge/code-MIT-15120F"></a>
-  <a href="docs/LICENSES.md"><img alt="Model licence: CC BY-NC-SA 4.0" src="https://img.shields.io/badge/model-CC%20BY--NC--SA%204.0-15120F"></a>
+  <a href="docs/LICENSES.md"><img alt="Model and data licence: CC BY-NC-SA 4.0" src="https://img.shields.io/badge/model%20%26%20data-CC%20BY--NC--SA%204.0-15120F"></a>
   <img alt="Runtime: ONNX Runtime on CPU" src="https://img.shields.io/badge/runtime-ONNX%20CPU-15120F">
 </p>
 
 <p align="center">
+  <a href="https://huggingface.co/ragavvignes/trace-lane"><img alt="Model on Hugging Face: trace-lane" src="https://img.shields.io/badge/%F0%9F%A4%97%20model-trace--lane-FFD21E"></a>
+  <a href="https://huggingface.co/datasets/ragavvignes/trace-lane-labels"><img alt="Dataset on Hugging Face: trace-lane-labels" src="https://img.shields.io/badge/%F0%9F%A4%97%20dataset-trace--lane--labels-FFD21E"></a>
+</p>
+
+
+<p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#the-pipeline">The pipeline</a> ·
+  <a href="#the-model">The model</a> ·
   <a href="#results">Results</a> ·
-  <a href="#how-it-works">How it works</a> ·
   <a href="#limitations">Limitations</a> ·
   <a href="docs/DECISIONS.md">Decision log</a>
 </p>
@@ -31,12 +38,13 @@
 
 Many Indian roads have faded lane markings or none at all, and a model trained on European streets does badly on them. Drawing new training masks by hand is slow.
 
-trace-lane makes its own labels from ordinary dashcam video. The path the car drove is its lane, and ground that looks like that path is road.
+trace-lane skips the drawing. **The path the car drove is its lane, and ground that looks like that path is road.** From that idea, the pipeline in this repository labelled 49,182 frames automatically and trained a small model on them.
 
-| Road IoU | Ego-lane IoU | Speed | Model size | Training frames |
+
+| Hand-drawn training masks | Road IoU | Ego-lane IoU | Speed | Model size |
 | :---: | :---: | :---: | :---: | :---: |
-| **0.794** | **0.666** | **22.8 FPS** | **7.9 MB** | **49,182** |
-| 0.602 for a Cityscapes model | on 197 test frames | Ryzen 7 5700U, no GPU | INT8 ONNX | labelled automatically |
+| **0** | **0.794** | **0.666** | **22.8 FPS** | **7.9 MB** |
+| 49,182 automatic ones | 0.602 for a Cityscapes model | 197 test frames | Ryzen 7 5700U, no GPU | INT8 ONNX |
 
 ## Quick start
 
@@ -52,6 +60,51 @@ python -m deploy.evaluate    # score the model on the 50 validation frames
 
 The second command should print an IoU of 0.699 for the ego lane and 0.800 for the road, the same as in [`results/p10_deploy.json`](results/p10_deploy.json).
 
+## The pipeline
+
+<p align="center">
+  <img src="docs/media/pipeline.png" width="560" alt="Flowchart in three stages. Recover the drive: lens correction, camera motion, ground plane, GPS scale, reliability checks. Auto-label: ego lane, other road users, road, filling undecided pixels. Train and shrink: PIDNet-S, then ONNX INT8 for the laptop CPU.">
+</p>
+
+### 1. Recover the drive
+
+- **Lens:** every camera is turned into the same 60° view without distortion.
+- **Motion:** DPVO tracks how the camera moved, and GPS turns that into metres.
+- **Ground:** UniDepthV2 depth and tracked road points give the camera height and the ground plane.
+- **Checks:** video where the tracking and GPS disagree is dropped. That leaves 2.7 of 13.3 hours.
+
+### 2. Auto-label
+
+- **Ego lane:** the next 30 m the car drove are drawn onto the ground as a 1.8 m wide strip.
+- **Road users:** vehicles, people and animals are set to "ignore", not to "background".
+- **Road:** DINOv2 describes each patch of the image. Patches that look like the ground just ahead of the car become road, clearly different ones become not road, and the rest is ignored.
+- **Filling gaps:** a small classifier, trained only on these automatic labels, decides more of the ignored pixels. This gives the second road mask, `road_filled`.
+
+Each frame ends up with its image, an ego-lane mask and two road masks. On 50 hand-labelled frames, 96.3% of the pixels marked road really were road (95.1% for `road_filled`). All of it is public as [trace-lane-labels](https://huggingface.co/datasets/ragavvignes/trace-lane-labels).
+
+### 3. Train and shrink
+
+- **Training:** PIDNet-S starts from ImageNet weights and learns both outputs for 40 epochs. Night frames are shown more often, and ignored pixels do not count.
+- **Laptop:** the model is converted to INT8, from 30.6 to 7.9 MB. The large models above are only needed for labelling, never for driving video.
+
+**Where people were involved:** light and road-layout tags for each clip, and 115 frames with bad strips listed for removal. Hand-drawn masks are used only to choose settings (50 validation frames) and for the final test (197 frames).
+
+## The model
+
+<p align="center">
+  <img src="docs/media/architecture.png" width="560" alt="PIDNet-S: shared first layers, then a detail, a context and a boundary branch. PAPPM pools the context, Light-Bag fuses the three, and the output layer gives the ego lane and the road.">
+</p>
+
+The network is [PIDNet-S](https://github.com/XuJiacong/PIDNet) with 7.6 million parameters and three branches:
+
+| Branch | Resolution | Job |
+| :--- | :---: | :--- |
+| Detail | 1/8 | keeps fine shapes, and takes only the context that helps |
+| Context | down to 1/64 | sees the whole scene, pooled at several sizes |
+| Boundary | 1/8 | finds edges, which decide how the other two are mixed |
+
+I changed the output to two separate probabilities, because the ego lane is also road. A small extra loss teaches the network that rule: the ego lane should never be more likely than the road.
+
 ## Results
 
 ### Accuracy
@@ -60,14 +113,15 @@ The test set is 197 hand-labelled METEOR frames from recordings kept out of trai
 
 | Model | Training labels | Road IoU | Road, day | Road, night | Ego-lane IoU |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| **A (released)** | automatic | **0.794** [0.777, 0.809] | 0.808 | 0.760 | **0.666** [0.636, 0.694] |
-| C (more road labels filled in) | automatic | 0.820 [0.805, 0.834] | 0.832 | 0.797 | 0.664 [0.636, 0.690] |
+| **trace-lane** (A) | automatic | **0.794** [0.777, 0.809] | 0.808 | 0.760 | **0.666** [0.636, 0.694] |
+| **trace-lane-road** (C) | automatic, `road_filled` | **0.820** [0.805, 0.834] | 0.832 | 0.797 | 0.664 [0.636, 0.690] |
 | PIDNet-S trained on IDD | 6,993 images by hand | 0.783 [0.756, 0.807] | 0.818 | 0.701 | - |
 | PIDNet-S trained on Cityscapes | by hand, European streets | 0.602 [0.560, 0.646] | 0.712 | 0.423 | - |
 
-- **Against Cityscapes:** A is 19.2 points better on road.
-- **Against IDD, trained on hand-labelled Indian images:** A's 1.1-point lead is too small to call. On IDD's own images the IDD model is far ahead, 0.921 to 0.736. Automatic labels win on the cameras they were made for, not everywhere.
-- **Why A and not C:** C is better on road, but it lost more ego accuracy on the validation frames than a rule set before its training allowed.
+- **Against Cityscapes:** trace-lane is 19.2 points better on road.
+- **Against IDD, trained on hand-labelled Indian images:** trace-lane-road is 3.7 points better (95% interval 1.7 to 5.9). The 1.1-point lead of trace-lane is too small to call.
+- **On IDD's own images**, the IDD model is far ahead of trace-lane, 0.921 to 0.736. Automatic labels win on the cameras they were made for, not everywhere.
+- **Why A is the main model:** C is better on road, but it lost more ego accuracy on the validation frames than a rule set before its training allowed. Both are on [Hugging Face](https://huggingface.co/ragavvignes/trace-lane).
 - **Label noise:** when I labelled 30 frames twice, my own masks agreed at 0.918 for road and 0.767 for the ego lane. That is a rough ceiling for these scores.
 
 ### Speed
@@ -81,20 +135,6 @@ INT8 model, 768 × 448 input, one frame at a time, 8 threads on an AMD Ryzen 7 5
 | On battery, 2,000 frames | 47.9 ms | 54.0 ms | 55.8 ms | 20.5 |
 
 The accuracy table above is for the model before INT8 conversion. On the validation frames, INT8 changes ego IoU by -0.5 points and road IoU by +0.6.
-
-## How it works
-
-<p align="center">
-  <img src="docs/media/pipeline.png" width="480" alt="Flowchart: dashcam video and GPS, then camera and ego-motion, which gives the ego-lane label and the road label, then quality checks, PIDNet-S training, and the ONNX INT8 model on the laptop CPU">
-</p>
-
-1. **Recover the drive.** DPVO tracks the camera, GPS gives the real scale, and UniDepthV2 helps find the ground.
-2. **Keep only reliable video.** Clips where the tracking and GPS disagree are dropped. That leaves 2.7 of 13.3 hours.
-3. **Label the ego lane.** The next 30 m the car drove are drawn onto the road as a 1.8 m wide strip.
-4. **Label the road.** Ground that looks like the driven path, by DINOv2 features, becomes road. Unclear pixels are ignored.
-5. **Train and shrink.** PIDNet-S learns both outputs and is converted to INT8 for the laptop. The heavy models are not needed any more.
-
-**Where people were involved:** one light-condition tag per clip (day, dusk or night) to balance training, and 115 frames with bad strips listed for removal. Hand-drawn masks are used only to choose settings (50 validation frames) and for the final test (197 frames).
 
 ## What did not work
 
@@ -124,6 +164,7 @@ The accuracy table above is for the model before INT8 conversion. On the validat
 - **Turns:** use several frames instead of one.
 - **Hardware:** try an embedded board.
 
+
 ## Repository
 
 ```
@@ -138,7 +179,7 @@ deploy/         export, speed test, demo and evaluation
 scripts/        the pipeline steps
 configs/        every setting and pass limit
 results/        every reported number, by phase
-models/         the released model
+models/         the released INT8 model
 docs/           decision log, test plan, labelling guide, licences
 tests/          automated tests
 ```
