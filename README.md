@@ -85,7 +85,7 @@ The accuracy table above is for the model before INT8 conversion. On the validat
 ## How it works
 
 <p align="center">
-  <img src="docs/media/pipeline.png" width="520" alt="Pipeline from top to bottom: dashcam video and GPS, camera motion and scale, clip checks, ego-lane label and the road label made from it, 49,182 training frames, PIDNet-S training, and the INT8 model on the laptop CPU">
+  <img src="docs/media/pipeline.png" width="480" alt="Flowchart: dashcam video and GPS, then camera and ego-motion, which gives the ego-lane label and the road label, then quality checks, PIDNet-S training, and the ONNX INT8 model on the laptop CPU">
 </p>
 
 1. **Recover the drive.** DPVO tracks the camera, GPS gives the real scale, and UniDepthV2 helps find the ground.
